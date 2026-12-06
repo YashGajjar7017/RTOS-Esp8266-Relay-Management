@@ -1809,6 +1809,37 @@ const App = (() => {
     }
   }
 
+  async function safeParseJson(res) {
+    if (!res) return null;
+    try {
+      const rawText = (await res.text() || '').trim();
+      if (!rawText) return null;
+      return JSON.parse(rawText);
+    } catch (e) {
+      return { _rawText: 'Non-JSON ESP/Server Response', _parseError: true };
+    }
+  }
+
+  async function safeParseJsonWithRaw(res) {
+    if (!res) return null;
+    const rawText = (await res.text().catch(() => '') || '').trim();
+    if (!rawText) return null;
+    try {
+      return JSON.parse(rawText);
+    } catch (e) {
+      return {
+        _rawText: rawText,
+        _parseError: true,
+        error: rawText.startsWith('Not found')
+          ? 'Route not available on active ESP firmware (HTTP 404). Check OTA Updater vs Main firmware mode.'
+          : rawText.slice(0, 140),
+        message: rawText.startsWith('Not found')
+          ? 'Route not available on active ESP firmware (HTTP 404). Check OTA Updater vs Main firmware mode.'
+          : rawText.slice(0, 140)
+      };
+    }
+  }
+
   async function tryFastPingRecovery() {
     const reqSeq = state._connSwitchSeq || 0;
     const t0 = performance.now();
@@ -1820,7 +1851,8 @@ const App = (() => {
       clearTimeout(tid);
       if (state.connectionMode !== 'local' || (state._connSwitchSeq || 0) !== reqSeq) return;
       if (res.ok) {
-        const p = await res.json();
+        const p = await safeParseJsonWithRaw(res);
+        if (!p || p._parseError) return;
         if (state.connectionMode !== 'local' || (state._connSwitchSeq || 0) !== reqSeq) return;
         state.pingMs = Math.round(performance.now() - t0);
         const prevMode = state.system.mode;
@@ -2944,7 +2976,8 @@ const App = (() => {
         });
         if (res.ok) {
           lastAutoTimeSyncMs = nowMs;
-          const data = await res.json();
+          const data = await safeParseJsonWithRaw(res);
+          if (!data || data._parseError) return;
           state.system.timeSynced = data.timeSynced !== false;
           state.system.currentEpoch = parseInt(data.currentEpoch || epoch, 10);
           state.system.currentDateStr = data.currentDateStr || state.system.currentDateStr;
@@ -3630,9 +3663,9 @@ const App = (() => {
         body: JSON.stringify({ id, name, pin, onHours, lockoutDays, activeLevel,
           userRole: state.currentUser ? state.currentUser.role : '' })
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed');
-      toast(data.message || 'Relay saved', 'success');
+      const data = await safeParseJsonWithRaw(res);
+      if (!res.ok) throw new Error((data && (data.message || data.error)) || `HTTP ${res.status}`);
+      toast((data && data.message) || 'Relay saved', 'success');
       closeAddRelayModal();
       fetchStatus();
     } catch (e) {
@@ -3650,8 +3683,8 @@ const App = (() => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, userRole: state.currentUser ? state.currentUser.role : '' })
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed');
+      const data = await safeParseJsonWithRaw(res);
+      if (!res.ok) throw new Error((data && (data.message || data.error)) || `HTTP ${res.status}`);
       toast('Relay removed', 'success');
       if (state.selectedRelayId === id) state.selectedRelayId = 1;
       fetchStatus();
@@ -3851,9 +3884,12 @@ const App = (() => {
             signal: controller.signal
           });
           clearTimeout(tid);
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.message || 'ESP execution failed');
-          toast(data.message || `Command ${action} executed`, 'success');
+          const data = await safeParseJsonWithRaw(res);
+          if (!res.ok) {
+            const errMsg = (data && (data.message || data.error)) || `ESP HTTP ${res.status}`;
+            throw new Error(errMsg);
+          }
+          toast((data && data.message) || `Command ${action} executed`, 'success');
           logCloudEvent('CMD', `POST /api/control -> ${action} (Relay ${extraParams.relayId || 1}) (HTTP 200)`);
           state.oneTimeToken = '';
           state.connected = true;
@@ -4051,8 +4087,8 @@ const App = (() => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'extend', minutes: minutes, userRole: state.currentUser.role })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Failed to extend timer');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Failed to extend timer');
         toast(`Timer extended by +${minutes} minutes on ESP8266`, 'success');
         logCloudEvent('CMD', `POST /api/control -> extend +${minutes}m (HTTP 200)`);
         fetchStatus();
@@ -4129,10 +4165,10 @@ const App = (() => {
             userRole: state.currentUser.role
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Extra time grant failed');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Extra time grant failed');
         cacheBankLocally(false);
-        toast(data.message || `Banked +${hoursStr}h extra time! Press D2 touch or Start to begin.`, 'success');
+        toast((data && data.message) || `Banked +${hoursStr}h extra time! Press D2 touch or Start to begin.`, 'success');
         fetchStatus();
       } catch (e) {
         toast('ESP Sync Failed: ' + e.message, 'error');
@@ -4171,9 +4207,9 @@ const App = (() => {
             requestedBy: state.currentUser.username
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Failed to start Extra Time');
-        toast(data.message || `Charging started with ${remHrs}h remaining Extra Time!`, 'success');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Failed to start Extra Time');
+        toast((data && data.message) || `Charging started with ${remHrs}h remaining Extra Time!`, 'success');
         fetchStatus();
       } catch (e) {
         toast('ESP offline/unreachable — press physical D2 Touch Sensor directly to start offline! (' + e.message + ')', 'warning');
@@ -4254,9 +4290,9 @@ const App = (() => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'set_extra_time', minutes: clampedMins, userRole: state.currentUser.role, requestedBy: state.currentUser.username })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Failed to update');
-        toast(data.message || `Extra Time updated to ${(clampedMins / 60).toFixed(2)}h`, 'success');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Failed to update');
+        toast((data && data.message) || `Extra Time updated to ${(clampedMins / 60).toFixed(2)}h`, 'success');
         fetchStatus();
       } catch (e) {
         toast('Updated phone cache; ESP sync failed: ' + e.message, 'warning');
@@ -4473,8 +4509,8 @@ const App = (() => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ onHours: hrs, lockoutDays: days, userRole: state.currentUser.role })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Save failed');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Save failed');
         await sendLocalEspCommand('set_sunday_schedule', { enabled: sundayRule });
         toast('Timer config & Sunday schedule saved on ESP8266', 'success');
         fetchStatus();
@@ -4887,14 +4923,57 @@ const App = (() => {
     await dbPutOtaBlob('last_good_fw', { name: displayName, bytes: fwBytes.slice(0), savedAt: Date.now() });
   }
 
-  async function waitForEspRebootAck(baseHost, displayName) {
+  function closeOtaResultModal() {
+    const m = document.getElementById('otaResultModal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function showOtaResultNotification(title, subtitle, bodyText, isSuccess = true, isRollback = false) {
+    setOtaAckBanner(isSuccess ? 'ok' : 'error', bodyText);
+    ['otaStatusText', 'adminOtaStatusText'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = bodyText;
+    });
+    const modal = document.getElementById('otaResultModal');
+    const card = document.getElementById('otaResultCard');
+    const iconBadge = document.getElementById('otaResultIconBadge');
+    const titleEl = document.getElementById('otaResultTitle');
+    const subEl = document.getElementById('otaResultSubtitle');
+    const bodyEl = document.getElementById('otaResultBodyBox');
+    if (card) {
+      card.classList.remove('is-success', 'is-error');
+      card.classList.add(isSuccess ? 'is-success' : 'is-error');
+    }
+    if (iconBadge) {
+      iconBadge.textContent = isSuccess ? (isRollback ? '↩️' : '✅') : '❌';
+      iconBadge.style.background = isSuccess ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+      iconBadge.style.color = isSuccess ? '#34d399' : '#fca5a5';
+    }
+    if (titleEl) titleEl.textContent = title;
+    if (subEl) subEl.textContent = subtitle;
+    if (bodyEl) {
+      bodyEl.className = 'ota-ack-banner ' + (isSuccess ? '' : 'is-error');
+      bodyEl.textContent = bodyText;
+    }
+    if (modal) modal.classList.remove('hidden');
+    if (typeof pushNotification === 'function') {
+      pushNotification(isSuccess ? (isRollback ? '↩️' : '✅') : '⚠️', title, bodyText);
+    }
+    if (typeof vibrate === 'function') {
+      vibrate(isSuccess ? [45, 70, 90] : [200, 90, 200]);
+    }
+    toast(title, isSuccess ? 'success' : 'error');
+  }
+
+  async function waitForEspRebootAck(baseHost, displayName, isRollback = false) {
+    const actionNoun = isRollback ? 'Rollback' : 'Firmware';
     setOtaAckBanner('pending', `⏳ ${displayName} flashed — waiting for ESP8266 reboot & live /api/ping ACK...`);
     await new Promise(r => setTimeout(r, 2800));
     if (typeof bindNativeLocalWifi === 'function') {
       bindNativeLocalWifi(true);
     }
     for (let attempt = 1; attempt <= 16; attempt++) {
-      setOtaChunkProgress(16, 16, `Waiting for ESP8266 Post-Reboot ACK (${attempt}/16)...`);
+      setOtaChunkProgress(16, 16, `Waiting for ESP8266 Post-${actionNoun} ACK (${attempt}/16)...`);
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const tid = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
@@ -4904,19 +4983,16 @@ const App = (() => {
             signal: ctrl ? ctrl.signal : undefined
           });
           if (res && res.ok) {
-            const j = await res.json().catch(() => null);
-            if (j && (j.pong === true || j.otaReady === true)) {
+            const j = await safeParseJsonWithRaw(res);
+            if (j && !j._parseError && (j.pong === true || j.otaReady === true)) {
               const modeTxt = j.mode || 'READY';
               const heapTxt = j.heap || j.freeHeap || '--';
               const upTxt = j.uptimeSeconds !== undefined ? `${j.uptimeSeconds}s` : 'fresh boot';
-              const ackMsg = `✅ FIRMWARE UPDATED SUCCESSFULLY — ACK Verified from ESP8266 (${displayName}) • Mode: ${modeTxt} • Heap: ${heapTxt} B • Uptime: ${upTxt}`;
-              setOtaAckBanner('ok', ackMsg);
+              const ackTitle = isRollback ? 'Rollback Completed Successfully!' : 'Firmware Updated Successfully!';
+              const ackSub = `ESP8266 Rebooted & Live ACK Verified (${displayName})`;
+              const ackMsg = `✅ ${ackTitle} • Restored/Flashed: ${displayName} • Mode: ${modeTxt} • Free Heap: ${heapTxt} B • Uptime: ${upTxt}`;
               setOtaChunkProgress(16, 16, `Verified Complete • ESP8266 Online (${modeTxt})`);
-              ['otaStatusText', 'adminOtaStatusText'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.textContent = ackMsg;
-              });
-              toast('Firmware Updated & ESP8266 ACK Verified!', 'success');
+              showOtaResultNotification(ackTitle, ackSub, ackMsg, true, isRollback);
               return true;
             }
           }
@@ -4926,9 +5002,9 @@ const App = (() => {
       } catch (ignored) {}
       await new Promise(r => setTimeout(r, 1500));
     }
-    const failMsg = `⚠️ Firmware upload finished, but ESP8266 did not return reboot ACK within 25s. If unresponsive, verify power/Wi-Fi or use 4️⃣ Rollback Firmware.`;
-    setOtaAckBanner('error', failMsg);
-    toast('No ESP8266 post-reboot ACK yet — check Wi-Fi or use Rollback', 'warning');
+    const failTitle = isRollback ? 'Rollback Reboot ACK Timeout' : 'Firmware Reboot ACK Timeout';
+    const failMsg = `⚠️ ${actionNoun} upload finished, but ESP8266 did not return reboot ACK within 25s. Verify Wi-Fi AP connection or use 4️⃣ Rollback Firmware.`;
+    showOtaResultNotification(failTitle, 'ESP8266 Did Not Respond Post-Reboot', failMsg, false, isRollback);
     return false;
   }
 
@@ -4969,8 +5045,13 @@ const App = (() => {
         try {
           const r = await fetch(`${origin}/api/ota/status`, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
           if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            if (j && j.otaReady === true) return { origin, port500Origin, info: j };
+            const j = await safeParseJsonWithRaw(r);
+            if (j && !j._parseError && j.otaReady === true) {
+              return { origin, port500Origin, info: j, mainNoOta: false };
+            }
+            if (j && j.mode === 'MAIN_NO_OTA') {
+              return { origin: null, port500Origin, info: j, mainNoOta: true };
+            }
           }
         } finally {
           if (tid) clearTimeout(tid);
@@ -4979,13 +5060,14 @@ const App = (() => {
       return null;
     };
     const found = (await tryOrigin(baseHost)) || (await tryOrigin(port500Origin));
-    return found || { origin: null, port500Origin, info: null };
+    return found || { origin: null, port500Origin, info: null, mainNoOta: false };
   }
 
   async function flashOtaPayload(fwBytes, displayName = 'firmware.bin', options = {}) {
     const {
       transferMode = 'auto', // 'full_single' | 'chunks' | 'auto'
-      prebuiltParts = null
+      prebuiltParts = null,
+      isRollback = false
     } = options;
     const statusEls = [document.getElementById('otaStatusText'), document.getElementById('adminOtaStatusText')].filter(Boolean);
     const setStatus = (txt) => statusEls.forEach(el => { el.textContent = txt; });
@@ -5029,6 +5111,9 @@ const App = (() => {
     const useChunked = (transferMode === 'chunks') || (transferMode === 'auto' && !!chunkTargetOrigin);
 
     try {
+      if (probe.mainNoOta && !chunkTargetOrigin) {
+        throw new Error('ESP8266 is running Main Normal firmware (ENABLE_OTA_SERVER=false). Flash CyberRelay-OTA-Updater.bin via USB first to enable wireless 16-part OTA & Rollback.');
+      }
       if (useChunked) {
         if (!chunkTargetOrigin) {
           throw new Error('16-Part Chunked OTA requires CyberRelay-OTA-Updater.bin (/api/ota/start) running on the ESP8266, or use Button 1 for single .bin Port 500 flash.');
@@ -5046,7 +5131,7 @@ const App = (() => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ totalParts, totalBytes: fwBytes.byteLength })
         });
-        const startJson = await startRes.json().catch(() => ({}));
+        const startJson = (await safeParseJsonWithRaw(startRes)) || {};
         if (!startRes.ok || !startJson.ok) {
           throw new Error(startJson.error || `OTA start rejected (HTTP ${startRes.status})`);
         }
@@ -5061,7 +5146,7 @@ const App = (() => {
             method: 'POST',
             body: fd
           });
-          const partJson = await partRes.json().catch(() => ({}));
+          const partJson = (await safeParseJsonWithRaw(partRes)) || {};
           if (!partRes.ok || !partJson.ok) {
             throw new Error(partJson.error || `Part ${partNum}/${totalParts} failed (HTTP ${partRes.status})`);
           }
@@ -5072,14 +5157,14 @@ const App = (() => {
 
         setOtaChunkProgress(totalParts, totalParts, `All ${totalParts} parts uploaded — Verifying Flash & Rebooting...`);
         const finRes = await fetch(`${chunkTargetOrigin}/api/ota/finish`, { method: 'POST' });
-        const finJson = await finRes.json().catch(() => ({}));
+        const finJson = (await safeParseJsonWithRaw(finRes)) || {};
         if (!finRes.ok || !finJson.ok) {
           throw new Error(finJson.error || `OTA finalization failed (HTTP ${finRes.status})`);
         }
         await commitGoodOtaToCache(fwBytes, displayName);
         setStatus(`OTA ${totalParts}/${totalParts} Parts Flashed (3 Beeps OK)! Waiting for ESP8266 reboot ACK...`);
         toast(`16-Part OTA Flashed! Waiting for ESP reboot ACK...`, 'success');
-        await waitForEspRebootAck(baseHost, displayName);
+        await waitForEspRebootAck(baseHost, displayName, isRollback);
         return true;
       }
 
@@ -5110,7 +5195,7 @@ const App = (() => {
       for (const u of targetOrder) {
         try {
           res = await postFirmware(u);
-          if (res && (res.ok || res.status === 403)) break;
+          if (res && (res.ok || res.status === 403 || res.status === 501)) break;
         } catch (ignored) {}
       }
 
@@ -5119,22 +5204,22 @@ const App = (() => {
         setOtaChunkProgress(16, 16, 'Direct Upload Complete — 3 Crisp Beeps! Waiting for ACK...');
         setStatus('Direct Full .bin Flashed OK (3 Beeps)! Waiting for ESP8266 reboot ACK...');
         toast('Full .bin Flashed! Waiting for ESP reboot ACK...', 'success');
-        await waitForEspRebootAck(baseHost, displayName);
+        await waitForEspRebootAck(baseHost, displayName, isRollback);
         return true;
       }
 
-      const raw = res ? await res.text() : 'No response from ESP AP';
-      let detail = raw;
-      try {
-        const parsed = JSON.parse(raw);
-        detail = parsed.error || parsed.message || raw;
-      } catch (ignored) {}
-      throw new Error(detail || `HTTP ${res ? res.status : 'ERR'}`);
+      const parsedErr = await safeParseJsonWithRaw(res);
+      const detail = (parsedErr && (parsedErr.error || parsedErr.message || parsedErr._rawText)) || `HTTP ${res ? res.status : 'ERR'}`;
+      throw new Error(detail);
     } catch (e) {
       setOtaChunkProgress(0, 16, `OTA Failed: ${e.message}`);
-      setOtaAckBanner('error', `❌ OTA Failed: ${e.message}. Use 4️⃣ Rollback Firmware if ESP needs recovery.`);
-      setStatus(`OTA Error: ${e.message}`);
-      toast('OTA Failed: ' + e.message, 'error');
+      showOtaResultNotification(
+        isRollback ? 'Rollback Failed' : 'OTA Update Failed',
+        'Check ESP8266 Connection / Firmware Mode',
+        `❌ ${e.message}. Use 4️⃣ Rollback Firmware if ESP needs recovery.`,
+        false,
+        isRollback
+      );
       return false;
     } finally {
       btns.forEach(b => { b.disabled = false; });
@@ -5256,16 +5341,10 @@ const App = (() => {
       await new Promise(r => setTimeout(r, 200));
     }
 
+    // GitHub 16-URL incremental parts ONLY (Vercel server is strictly locked to immutable LTS for Rollback!)
     const candidates = [
       'https://raw.githubusercontent.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/main/ota_parts'
     ];
-    if (state.vercelUrl && state.vercelUrl.startsWith('http')) {
-      candidates.push(`${state.vercelUrl.replace(/\/+$/, '')}/ota_parts`);
-    }
-    if (typeof window !== 'undefined' && window.location && window.location.protocol && window.location.protocol.startsWith('http')) {
-      candidates.push(`${window.location.origin.replace(/\/+$/, '')}/ota_parts`);
-    }
-    candidates.push('https://rtos-esp-8266-relay-management.vercel.app/ota_parts');
 
     let manifest = null;
     let chosenBase = null;
@@ -5273,8 +5352,8 @@ const App = (() => {
       try {
         const res = await fetch(`${base}/manifest.json?t=${Date.now()}`, { cache: 'no-store' });
         if (res && res.ok) {
-          const j = await res.json();
-          if (j && Array.isArray(j.parts) && j.parts.length >= 12) {
+          const j = await safeParseJsonWithRaw(res);
+          if (j && !j._parseError && Array.isArray(j.parts) && j.parts.length >= 12) {
             manifest = j;
             chosenBase = base;
             break;
@@ -5286,9 +5365,7 @@ const App = (() => {
     if (!manifest || !chosenBase) {
       if (btn3) btn3.disabled = false;
       const errMsg = 'Unable to reach GitHub 16-URL manifest.json. Ensure phone has Internet during download phase.';
-      setOtaAckBanner('error', `❌ ${errMsg}`);
-      setStatus(errMsg);
-      toast('GitHub 16-URL OTA manifest unreachable', 'error');
+      showOtaResultNotification('GitHub 16-URL Download Failed', 'Internet Connection Required', `❌ ${errMsg}`, false, false);
       return;
     }
 
@@ -5359,7 +5436,7 @@ const App = (() => {
     }
   }
 
-  // Button 4: Rollback firmware from ESP LittleFS snapshot (/api/ota/rollback) or IndexedDB backup
+  // Button 4: Rollback firmware from ESP LittleFS snapshot (/api/ota/rollback), IndexedDB backup, OR Vercel Locked LTS
   async function rollbackOtaFirmware() {
     const statusEls = [document.getElementById('otaStatusText'), document.getElementById('adminOtaStatusText')].filter(Boolean);
     const setStatus = (txt) => statusEls.forEach(el => { el.textContent = txt; });
@@ -5374,7 +5451,7 @@ const App = (() => {
       await new Promise(r => setTimeout(r, 180));
     }
 
-    setOtaAckBanner('pending', '↩️ Checking ESP8266 LittleFS & App cache for Rollback firmware...');
+    setOtaAckBanner('pending', '↩️ Checking ESP8266 LittleFS, App Backup & Vercel LTS for Rollback firmware...');
     setOtaChunkProgress(2, 16, 'Checking ESP8266 /api/ota/rollback snapshot...');
 
     const probe = await probeOtaReceiver(baseHost);
@@ -5387,17 +5464,17 @@ const App = (() => {
       setOtaChunkProgress(8, 16, 'Flashing LittleFS /ota_rollback.bin on ESP8266...');
       try {
         const res = await fetch(`${probe.origin}/api/ota/rollback`, { method: 'POST' });
-        const j = await res.json().catch(() => ({}));
+        const j = (await safeParseJsonWithRaw(res)) || {};
         if (!res.ok || !j.ok) {
           throw new Error(j.error || `Rollback rejected (HTTP ${res.status})`);
         }
         setOtaChunkProgress(16, 16, 'ESP LittleFS Rollback OK (3 Beeps)! Waiting for reboot ACK...');
         setStatus('ESP LittleFS Rollback Restored! Waiting for reboot ACK...');
         toast('ESP8266 Rollback Flashed! Verifying reboot...', 'success');
-        await waitForEspRebootAck(baseHost, 'ESP-LittleFS-Rollback.bin');
+        await waitForEspRebootAck(baseHost, 'ESP-LittleFS-Rollback.bin', true);
         return;
       } catch (rbErr) {
-        setStatus(`ESP LittleFS Rollback error: ${rbErr.message}. Trying App backup cache...`);
+        setStatus(`ESP LittleFS Rollback error: ${rbErr.message}. Trying App / Vercel LTS backup...`);
       }
     }
 
@@ -5409,14 +5486,64 @@ const App = (() => {
         return;
       }
       setStatus(`Restoring cached backup "${cachedRollback.name}" to ESP8266...`);
-      await flashOtaPayload(cachedRollback.bytes, `Rollback-${cachedRollback.name}`, { transferMode: 'auto' });
+      await flashOtaPayload(cachedRollback.bytes, `Rollback-${cachedRollback.name}`, { transferMode: 'auto', isRollback: true });
       return;
     }
 
-    // Last resort recovery: offer GitHub known-good baseline restore
-    setOtaAckBanner('error', '❌ No ESP LittleFS or App rollback binary found locally. Select a known-good .bin or use Button 3 (GitHub 16-URL restore) with Internet.');
-    setStatus('No local rollback binary available. Select a known-good .bin or use GitHub 16-URL Auto Update.');
-    toast('No local rollback snapshot found yet (a backup is saved automatically after your first flash)', 'warning');
+    // Fallback 3: Locked Immutable LTS Binary hosted on Vercel Server
+    if (confirm('No local LittleFS/App snapshot found. Download & Rollback to Locked Immutable LTS Firmware from Vercel Server?')) {
+      try {
+        if (typeof bindNativeLocalWifi === 'function') {
+          bindNativeLocalWifi(false);
+          await new Promise(r => setTimeout(r, 200));
+        }
+        const vBases = [];
+        if (state.vercelUrl && state.vercelUrl.startsWith('http')) vBases.push(state.vercelUrl.replace(/\/+$/, ''));
+        if (typeof window !== 'undefined' && window.location && window.location.protocol && window.location.protocol.startsWith('http')) {
+          vBases.push(window.location.origin.replace(/\/+$/, ''));
+        }
+        vBases.push('https://rtos-esp-8266-relay-management.vercel.app');
+
+        let ltsBytes = null;
+        let ltsName = 'CyberRelay-LTS-v3.2.0.bin';
+        for (const vb of vBases) {
+          try {
+            setOtaChunkProgress(4, 16, `Checking Locked LTS Channel on ${vb}...`);
+            const mRes = await fetch(`${vb}/lts/lts_manifest.json?t=${Date.now()}`, { cache: 'no-store' });
+            const meta = mRes && mRes.ok ? await safeParseJsonWithRaw(mRes) : null;
+            const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v3.2.0.bin';
+            const bRes = await fetch(`${vb}/lts/${fileSlug}?t=${Date.now()}`, { cache: 'no-store' });
+            if (bRes && bRes.ok) {
+              const ab = await bRes.arrayBuffer();
+              if (meta && meta.sha256) {
+                const hex = await sha256Hex(ab);
+                if (hex && hex.toLowerCase() !== meta.sha256.toLowerCase()) {
+                  throw new Error('Vercel LTS SHA-256 verification failed');
+                }
+              }
+              ltsBytes = ab;
+              ltsName = fileSlug;
+              break;
+            }
+          } catch (ignored) {}
+        }
+        if (ltsBytes && ltsBytes.byteLength >= 4096) {
+          setStatus(`Downloaded Locked LTS (${ltsName}). Flashing Rollback to ESP8266...`);
+          await flashOtaPayload(ltsBytes, ltsName, { transferMode: 'auto', isRollback: true });
+          return;
+        }
+      } catch (ltsErr) {
+        setStatus(`Vercel LTS Rollback failed: ${ltsErr.message}`);
+      }
+    }
+
+    showOtaResultNotification(
+      'No Rollback Snapshot Available',
+      'Local Backup or Internet LTS Needed',
+      '❌ No ESP LittleFS or App rollback binary found locally, and Vercel LTS could not be reached. Select a known-good .bin or connect Internet for LTS recovery.',
+      false,
+      true
+    );
   }
 
   async function fetchModbusSnapshot(silent = false) {
@@ -5432,7 +5559,8 @@ const App = (() => {
       const hostOnly = (() => { try { return new URL(baseHost).hostname; } catch (e) { return '192.168.4.1'; } })();
       const res = await fetch(`${baseHost}/api/modbus`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const mb = await res.json();
+      const mb = await safeParseJsonWithRaw(res);
+      if (!mb || mb._parseError) throw new Error('Invalid Modbus JSON response');
       if (hintEl) hintEl.textContent = `Host: ${hostOnly}:${mb.port || 81} • Slave ID: ${mb.slaveId || 1} • ${mb.protocol || 'Modbus TCP'}`;
       if (summaryEl && mb.coils && mb.discreteInputs) {
         const c = mb.coils;
@@ -5593,8 +5721,8 @@ const App = (() => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: target, recoveryKey: key, newPassword: newPw })
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Reset failed');
+      const data = await safeParseJsonWithRaw(res);
+      if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Reset failed');
       toast('Password reset successful', 'success');
       closeForgotPasswordModal();
     } catch (e) {
@@ -5739,8 +5867,8 @@ const App = (() => {
             userRole: state.currentUser ? state.currentUser.role : ''
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Failed');
+        const data = await safeParseJsonWithRaw(res);
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || 'Failed');
         toast('3-Beep ACK Handshake Verified on ESP8266!', 'success');
         state.ack.verified = true;
         fetchStatus();
@@ -7112,6 +7240,7 @@ const App = (() => {
     onOtaPartsSelected,
     autoChunkedOtaFromServer,
     rollbackOtaFirmware,
+    closeOtaResultModal,
     triggerOtaFilePicker,
     onOtaFileSelected,
     setOtaPort500,

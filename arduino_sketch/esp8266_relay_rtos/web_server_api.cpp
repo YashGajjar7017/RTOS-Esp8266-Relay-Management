@@ -368,8 +368,20 @@ void WebServerAPI::setupRoutes() {
     [this, handleOtaUpload]() { handleOtaUpload(_otaServer); }
   );
 #else
+  _server.on("/api/ota/status", HTTP_OPTIONS, sendCORS);
+  _server.on("/api/ota/start",  HTTP_OPTIONS, sendCORS);
+  _server.on("/api/ota/rollback", HTTP_OPTIONS, sendCORS);
+  _server.on("/api/ota/status", HTTP_GET, [this]() {
+    sendJsonResponse(200, "{\"otaReady\":false,\"mode\":\"MAIN_NO_OTA\",\"error\":\"Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB for 16-part OTA.\"}");
+  });
+  _server.on("/api/ota/start", HTTP_POST, [this]() {
+    sendError(501, "Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB to flash wirelessly.");
+  });
+  _server.on("/api/ota/rollback", HTTP_POST, [this]() {
+    sendError(501, "Flash CyberRelay-OTA-Updater.bin via USB for /api/ota/rollback, or use App Backup / Vercel LTS recovery.");
+  });
   _server.on("/api/ota", HTTP_POST, [this]() {
-    sendError(501, "Main normal firmware runs without OTA server. Flash ota_updater_firmware when performing wireless 16-part OTA.");
+    sendError(501, "Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin when performing wireless OTA.");
   });
 #endif
   _server.on("/api/auth/otp", HTTP_POST, [this]() {

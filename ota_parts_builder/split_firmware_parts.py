@@ -91,13 +91,12 @@ def main() -> None:
 
     targets = [
         repo_root / "ota_parts",
-        repo_root / "vercel_website" / "ota_parts",
     ]
     manifest = split_firmware(raw, args.parts, args.version, targets)
     print(
         f"Generated {manifest['totalParts']} OTA parts "
         f"({manifest['totalBytes']} bytes total, SHA256={manifest['sha256'][:12]}...) "
-        f"into ota_parts/ and vercel_website/ota_parts/"
+        f"into ota_parts/ (Vercel /lts remains locked to immutable LTS)"
     )
 
 

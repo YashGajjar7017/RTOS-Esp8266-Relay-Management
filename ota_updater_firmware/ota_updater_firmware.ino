@@ -353,6 +353,15 @@ static void registerRoutes(ESP8266WebServer& srv) {
   srv.on("/api/ota",        HTTP_POST,
     [&srv]() { handleSingleUploadFinish(srv); },
     [&srv]() { handleSingleUploadStream(srv); });
+  srv.onNotFound([&srv]() {
+    addCors(srv);
+    if (srv.method() == HTTP_OPTIONS) {
+      srv.send(204);
+      return;
+    }
+    srv.send(404, "application/json",
+      String("{\"ok\":false,\"mode\":\"OTA_UPDATER\",\"error\":\"ESP8266 is in OTA_UPDATER mode — flash main firmware or use /api/ota/* (path: ") + srv.uri() + ")\"}");
+  });
 }
 
 void setup() {
