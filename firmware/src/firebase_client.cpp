@@ -32,7 +32,8 @@ void FirebaseClient::checkWiFiConnection() {
   if (WiFi.status() == WL_CONNECTED) {
     if (!_wifiConnected) {
       _wifiConnected = true;
-      Serial.printf("[FIREBASE] Connected to Internet Wi-Fi! Local IP: %s\n", WiFi.localIP().toString().c_str());
+      WiFi.setOutputPower(WIFI_TX_POWER_DBM);
+      Serial.printf("[FIREBASE] Connected to Internet Wi-Fi! Local IP: %s (TX=%.1f dBm)\n", WiFi.localIP().toString().c_str(), WIFI_TX_POWER_DBM);
       stateManager.addSystemLog("WIFI", (String("STA Connected! IP: ") + WiFi.localIP().toString()).c_str());
     }
     WiFi.setAutoReconnect(true);

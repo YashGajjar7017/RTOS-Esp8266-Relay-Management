@@ -190,8 +190,12 @@ void WebServerAPI::setupRoutes() {
     p["mbPort"] = MODBUS_TCP_PORT;
     p["sunExt"] = stateManager.isSundayPendingExt();
     p["sunRem"] = stateManager.getPendingSundaySec();
+    p["wUsed"] = stateManager.getWeeklyUsedSec();
+    p["wQuota"] = stateManager.getWeeklyQuotaSec();
+    p["wOver"] = stateManager.getWeeklyOverUsageSec();
+    p["txDbm"] = WIFI_TX_POWER_DBM;
     String out;
-    out.reserve(540);
+    out.reserve(620);
     serializeJson(p, out);
     sendJsonResponse(200, out);
   });
@@ -479,6 +483,10 @@ void WebServerAPI::setupRoutes() {
     sendJsonResponse(200, storageDB.getAnalyticsJson());
   });
 
+  _server.on("/api/calendar", HTTP_GET, [this]() {
+    sendJsonResponse(200, storageDB.getCalendarJson());
+  });
+
   _server.on("/api/users", HTTP_GET, [this]() {
     sendJsonResponse(200, storageDB.getUsersJson());
   });
@@ -582,10 +590,11 @@ void WebServerAPI::handlePostControl() {
     return;
   }
 
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<320> doc;
   deserializeJson(doc, _server.arg("plain"));
   const char* action = doc["action"] | "";
   const char* userRole = doc["userRole"] | "";
+  const char* requestedBy = doc["requestedBy"] | (strlen(userRole) > 0 ? userRole : "APP");
   const char* oneTimeToken = doc["oneTimeToken"] | "";
 
   // 3-Tier Rule Check:
@@ -610,25 +619,26 @@ void WebServerAPI::handlePostControl() {
   uint8_t relayId = doc["relayId"] | 1;
 
   if (strcmp(action, "trigger") == 0) {
-    if (stateManager.triggerRelay(relayId, "APP", oneTimeToken)) {
+    if (stateManager.triggerRelay(relayId, requestedBy, oneTimeToken)) {
       sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay cycle triggered\"}");
     } else {
       sendError(400, "Cannot trigger: relay is not in IDLE state, or 1-time token invalid.");
     }
   } 
   else if (strcmp(action, "cancel") == 0) {
-    stateManager.cancelRelay(relayId, "APP");
+    stateManager.cancelRelay(relayId, requestedBy);
+    stateManager.recordAuthorActivity(requestedBy, false);
     sendJsonResponse(200, "{\"success\":true,\"message\":\"Cycle stopped cleanly\"}");
   }
   else if (strcmp(action, "restart") == 0) {
-    if (stateManager.restartRelay(relayId, "APP_RESTART")) {
+    if (stateManager.restartRelay(relayId, requestedBy)) {
       sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay restarted cleanly\"}");
     } else {
       sendError(400, "Cannot restart relay while cooldown lockout is active.");
     }
   }
   else if (strcmp(action, "toggle") == 0) {
-    stateManager.toggleRelay(relayId, "APP");
+    stateManager.toggleRelay(relayId, requestedBy);
     sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay state toggled\"}");
   }
   else if (strcmp(action, "extend") == 0) {
@@ -810,9 +820,12 @@ void WebServerAPI::handlePostControl() {
     uint8_t hr = doc["hour"] | 22;
     uint8_t mn = doc["minute"] | 0;
     uint8_t shr = doc.containsKey("stopHour") ? (doc["stopHour"] | 255) : 255;
-    uint8_t smn = doc.containsKey("stopMinute") ? (doc["stopMinute"] | 255) : 255;
-    stateManager.setAutoSchedule(en, day, hr, mn, shr, smn);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Start/Stop schedule saved on ESP8266\"}");
+    uint8_t smn = doc.containsKey("stopMin") ? (doc["stopMin"] | 255) : (doc.containsKey("stopMinute") ? (doc["stopMinute"] | 255) : 255);
+    uint32_t sEp = doc["startEpoch"] | 0;
+    uint32_t eEp = doc["endEpoch"] | 0;
+    stateManager.setAutoSchedule(en, day, hr, mn, shr, smn, sEp, eEp);
+    stateManager.recordAuthorActivity(requestedBy, false);
+    sendJsonResponse(200, "{\"success\":true,\"message\":\"Date/Time schedule saved on ESP8266\"}");
   }
   else if (strcmp(action, "test_ota_ok") == 0) {
     stateManager.soundOtaOkBeeps(false);
@@ -871,6 +884,7 @@ void WebServerAPI::handleAuthLogin() {
 
   UserRecord matchedUser;
   if (storageDB.verifyCredentials(username, password, matchedUser)) {
+    stateManager.recordAuthorActivity(matchedUser.username, false);
     StaticJsonDocument<256> resp;
     resp["success"] = true;
     resp["username"] = matchedUser.username;

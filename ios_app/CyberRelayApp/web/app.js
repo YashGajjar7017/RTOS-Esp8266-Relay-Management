@@ -167,8 +167,29 @@ const App = (() => {
       lockdownEnabled: true,
       otaPort500Enabled: true,
       sundayPendingExt: false,
-      pendingSundaySec: 0
+      pendingSundaySec: 0,
+      wifiTxPowerDbm: 2.0
     },
+    weeklyQuota: {
+      usedSec: 0,
+      quotaSec: 7 * 3600,
+      remainingSec: 7 * 3600,
+      overUsageSec: 0,
+      overUsage: false,
+      usedHours: 0,
+      quotaHours: 7.0,
+      overHours: 0
+    },
+    calendarMap: (() => {
+      try {
+        return JSON.parse(localStorage.getItem('cyberrelay_calendar_cache') || '{}') || {};
+      } catch (e) {
+        return {};
+      }
+    })(),
+    calYear: new Date().getFullYear(),
+    calMonth: new Date().getMonth(),
+    selectedCalDate: '',
     _appLaunchTimeSynced: false,
     _resumeGraceUntilMs: 0,
     autoSched: {
@@ -177,7 +198,9 @@ const App = (() => {
       hour: 23,
       minute: 0,
       stopHour: 6,
-      stopMin: 0
+      stopMin: 0,
+      startEpoch: 0,
+      endEpoch: 0
     },
     widgetConfig: {
       title: 'CYBER-RELAY EV RTOS',
@@ -400,13 +423,16 @@ const App = (() => {
         if (typeof updateOlaEnergyUI === 'function') updateOlaEnergyUI();
         if (typeof update4x4WidgetUI === 'function') update4x4WidgetUI();
       }
-      // Cloud Connection Loss Heartbeat Watchdog: respect resume grace & auto-reconnect cleanly instead of flashing offline randomly
+      // Cloud Connection Loss Heartbeat Watchdog: instant auto-reconnect on silent drops or stale sockets (Reqs 1, 2 & 8)
       const inGrace = now < (state._resumeGraceUntilMs || 0);
       if (state.connectionMode === 'cloud' && !inGrace) {
-        if (!mqttState.connected && !mqttState.connecting && (!state.lastAckMs || (now - mqttState.lastConnectAttempt) > 6000)) {
+        const wsDead = !mqttState.ws || mqttState.ws.readyState >= WebSocket.CLOSING;
+        const staleAck = state.lastAckMs > 0 && (now - state.lastAckMs) > 26000;
+        const staleMqtt = mqttState.lastMqttFrameAt > 0 && (now - mqttState.lastMqttFrameAt) > 26000;
+        if ((wsDead || (!mqttState.connected && !mqttState.connecting)) && (now - mqttState.lastConnectAttempt) > 2500) {
           connectMqttCloud();
-        }
-        if (state.connected && state.lastAckMs > 0 && (now - state.lastAckMs) > 45000) {
+        } else if (state.connected && (staleAck || staleMqtt)) {
+          logConsole('FIREBASE', 'Cloud heartbeat quiet (>26s) -> Auto-reconnecting MQTT...');
           state.connected = false;
           state.cloudConnected = false;
           state.espHandshakeAck = false;
@@ -792,6 +818,23 @@ const App = (() => {
     }
 
     switchView('control');
+    // Seed sensible Start/End Date & Time schedule inputs if empty
+    const qs = document.getElementById('quickSchedStartDt');
+    const qe = document.getElementById('quickSchedStopDt');
+    const fmtDt = (d) => {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    if (qs && !qs.value) {
+      const s = new Date();
+      s.setHours(23, 0, 0, 0);
+      if (s.getTime() < Date.now()) s.setDate(s.getDate() + 1);
+      qs.value = fmtDt(s);
+    }
+    if (qe && !qe.value && qs && qs.value) {
+      const e = new Date(new Date(qs.value).getTime() + 7 * 3600 * 1000);
+      qe.value = fmtDt(e);
+    }
     updateUI();
     renderUserTable();
     requestAnimationFrame(scrollDashboardToTop);
@@ -1680,9 +1723,12 @@ const App = (() => {
 
     if (mode === 'cloud') {
       state.espConnected = false;
-      toast('Testing Worldwide Cloud ACK (MQTT + Firebase)...', 'info');
+      disconnectMqttCloud();
+      mqttState.consecutivePrimaryFails = 0;
+      mqttState.brokerIdx = 0;
+      toast('Connecting Worldwide Cloud (Auto-Sync MQTT)...', 'info');
       const ft = document.getElementById('ftCloudStatus');
-      if (ft) ft.textContent = 'Testing Cloud ACK...';
+      if (ft) ft.textContent = 'Connecting Cloud ACK...';
       updateConnectionModeButtons();
       connectMqttCloud();
       state._ackTestTimer = setTimeout(() => {
@@ -1690,7 +1736,7 @@ const App = (() => {
           state.ackTesting = false;
           updateUI();
         }
-      }, 4500);
+      }, 6500);
     } else {
       state.cloudConnected = false;
       disconnectMqttCloud();
@@ -1937,6 +1983,22 @@ const App = (() => {
         if (p.wifiSta !== undefined && state.ack) state.ack.wifiConnected = (p.wifiSta === true);
         if (p.sunExt !== undefined) state.system.sundayPendingExt = (p.sunExt === true);
         if (p.sunRem !== undefined) state.system.pendingSundaySec = parseInt(p.sunRem, 10) || 0;
+        if (p.txDbm !== undefined) state.system.wifiTxPowerDbm = parseFloat(p.txDbm);
+        if (p.wUsed !== undefined || p.wQuota !== undefined) {
+          const u = parseInt(p.wUsed !== undefined ? p.wUsed : (state.weeklyQuota?.usedSec || 0), 10) || 0;
+          const q = parseInt(p.wQuota !== undefined ? p.wQuota : (state.weeklyQuota?.quotaSec || 25200), 10) || 25200;
+          const o = parseInt(p.wOver !== undefined ? p.wOver : Math.max(0, u - q), 10) || 0;
+          state.weeklyQuota = {
+            usedSec: u,
+            quotaSec: q,
+            remainingSec: Math.max(0, q - u),
+            overUsageSec: o,
+            overUsage: u > q,
+            usedHours: u / 3600.0,
+            quotaHours: q / 3600.0,
+            overHours: o / 3600.0
+          };
+        }
         const r0 = getSelectedRelay();
         if (r0 && r0.id === 1) {
           r0.mode = state.system.mode;
@@ -2408,6 +2470,9 @@ const App = (() => {
     _awaitingLiveAck: false,
     _connectWatchdog: null,
     _liveAckWatchdog: null,
+    _reconnectTimer: null,
+    consecutivePrimaryFails: 0,
+    lastMqttFrameAt: 0,
     brokerIdx: 0,
     rxBuffer: new Uint8Array(0),
     pingTimer: null,
@@ -2415,6 +2480,17 @@ const App = (() => {
     pendingCmdQueue: [],
     lastAlertEpoch: 0
   };
+
+  function scheduleMqttReconnect(delayMs = 1500) {
+    if (state.connectionMode !== 'cloud' || state.cloudProvider === 'firebase') return;
+    if (mqttState._reconnectTimer) clearTimeout(mqttState._reconnectTimer);
+    mqttState._reconnectTimer = setTimeout(() => {
+      mqttState._reconnectTimer = null;
+      if (state.connectionMode === 'cloud' && !mqttState.connected && !mqttState.connecting) {
+        connectMqttCloud();
+      }
+    }, delayMs);
+  }
 
   function mqttStrBytes(str) {
     const enc = new TextEncoder().encode(str);
@@ -2486,6 +2562,10 @@ const App = (() => {
   }
 
   function disconnectMqttCloud() {
+    if (mqttState._reconnectTimer) {
+      clearTimeout(mqttState._reconnectTimer);
+      mqttState._reconnectTimer = null;
+    }
     if (mqttState.pingTimer) {
       clearInterval(mqttState.pingTimer);
       mqttState.pingTimer = null;
@@ -2539,6 +2619,10 @@ const App = (() => {
     mqttState.connecting = true;
     mqttState.rxBuffer = new Uint8Array(0);
 
+    // Keep App pinned to hivemq (idx 0) to match ESP8266 primary broker unless hivemq failed 2+ TCP handshakes
+    if (mqttState.consecutivePrimaryFails < 2) {
+      mqttState.brokerIdx = 0;
+    }
     const reqSeq = state._connSwitchSeq || 0;
     const url = MQTT_WS_ENDPOINTS[mqttState.brokerIdx % MQTT_WS_ENDPOINTS.length];
     const clientId = 'cyberrelay_app_' + Math.random().toString(36).substring(2, 10);
@@ -2552,10 +2636,13 @@ const App = (() => {
       if (mqttState._connectWatchdog) clearTimeout(mqttState._connectWatchdog);
       mqttState._connectWatchdog = setTimeout(() => {
         if (ws === mqttState.ws && ws.readyState === WebSocket.CONNECTING && state.connectionMode === 'cloud') {
-          logConsole('ERR', `MQTT connect timeout (${url}) -> Rotating broker...`);
-          mqttState.brokerIdx++;
+          logConsole('ERR', `MQTT connect timeout (${url}) -> Retrying...`);
+          mqttState.consecutivePrimaryFails++;
+          if (mqttState.consecutivePrimaryFails >= 2) {
+            mqttState.brokerIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
+          }
           disconnectMqttCloud();
-          connectMqttCloud();
+          scheduleMqttReconnect(800);
         }
       }, 5000);
 
@@ -2588,12 +2675,16 @@ const App = (() => {
         mqttState.connecting = false;
         mqttState.connected = false;
         mqttState._awaitingLiveAck = false;
-        mqttState.brokerIdx++;
+        mqttState.consecutivePrimaryFails++;
+        if (mqttState.consecutivePrimaryFails >= 2) {
+          mqttState.brokerIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
+        }
         if (state.connectionMode === 'cloud') {
           state.connected = false;
           state.espHandshakeAck = false;
           state.espHandshakeMode = '';
           handleConnectionFailure(new Error('MQTT socket error'), 'Worldwide Cloud');
+          scheduleMqttReconnect(1800);
         }
       };
 
@@ -2614,12 +2705,14 @@ const App = (() => {
           state.espHandshakeMode = '';
           state.cloudConnectionLost = true;
           updateUI();
+          scheduleMqttReconnect(1500);
         }
       };
     } catch (e) {
       mqttState.connecting = false;
-      mqttState.brokerIdx++;
+      mqttState.consecutivePrimaryFails++;
       logConsole('ERR', `MQTT WS init error: ${e.message}`);
+      scheduleMqttReconnect(2500);
     }
   }
 
@@ -2646,10 +2739,12 @@ const App = (() => {
       const body = buf.slice(idx, totalLen);
       buf = buf.slice(totalLen);
 
+      mqttState.lastMqttFrameAt = Date.now();
       if (pktType === 0x20 && body.length >= 2 && body[1] === 0) {
         // Broker CONNACK OK — stay UNACKED until live ESP8266 responds to PING_ACK!
         if (ws !== mqttState.ws || state.connectionMode !== 'cloud') return;
         mqttState.connected = true;
+        mqttState.consecutivePrimaryFails = 0;
         mqttState._awaitingLiveAck = true;
         state.connected = false;
         state.cloudConnected = false;
@@ -2683,16 +2778,30 @@ const App = (() => {
         if (mqttState._liveAckWatchdog) clearTimeout(mqttState._liveAckWatchdog);
         mqttState._liveAckWatchdog = setTimeout(() => {
           if (ws === mqttState.ws && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
-            logConsole('FIREBASE', 'No live ESP reply on current broker within 8s -> Trying alternate MQTT broker...');
-            mqttState.brokerIdx++;
-            disconnectMqttCloud();
-            connectMqttCloud();
+            // Re-send PING_ACK on active broker before switching brokers so we don't split-brain from ESP!
+            safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
+              action: 'PING_ACK',
+              cmdId: `ack3_${Date.now()}`,
+              requestedBy: state.currentUser ? state.currentUser.username : 'APP_USER',
+              timestamp: Math.floor(Date.now() / 1000)
+            }), false));
+            logConsole('FIREBASE', 'Waiting live ESP MQTT reply -> sent follow-up PING_ACK');
           }
-        }, 8000);
+        }, 5000);
         if (mqttState.pingTimer) clearInterval(mqttState.pingTimer);
         mqttState.pingTimer = setInterval(() => {
+          if (!mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) return;
           safeMqttSend(mqttState.ws, new Uint8Array([0xC0, 0x00]));
-        }, 18000);
+          // Keep live ESP telemetry flowing smoothly if quiet > 12s
+          if (!state.lastAckMs || (Date.now() - state.lastAckMs) > 12000) {
+            safeMqttSend(mqttState.ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
+              action: 'PING_ACK',
+              cmdId: `ka_${Date.now()}`,
+              requestedBy: state.currentUser ? state.currentUser.username : 'APP_USER',
+              timestamp: Math.floor(Date.now() / 1000)
+            }), false));
+          }
+        }, 15000);
         logConsole('FIREBASE', `MQTT Broker connected (${MQTT_WS_ENDPOINTS[mqttState.brokerIdx % MQTT_WS_ENDPOINTS.length]}). Waiting for live ESP ACK...`);
         // Only auto-sync time once at startup if ESP isn't already synced by Wi-Fi NTP (prevents 02<->10 clock glitch)
         if (!state.system.ntpVerified && !state._appLaunchTimeSynced && !state.system.timeSynced) {
@@ -2707,6 +2816,9 @@ const App = (() => {
           }
         });
         updateUI();
+      } else if (pktType === 0xD0 || pktType === 0x90) {
+        // PINGRESP / SUBACK confirms live TCP/TLS path to MQTT broker
+        mqttState.lastMqttFrameAt = Date.now();
       } else if (pktType === 0x30 && body.length >= 2) {
         const tLen = (body[0] << 8) | body[1];
         let pOffset = 2 + tLen;
@@ -3148,24 +3260,64 @@ const App = (() => {
         hour: data.autoSched.hour !== undefined ? parseInt(data.autoSched.hour, 10) : 23,
         minute: data.autoSched.minute !== undefined ? parseInt(data.autoSched.minute, 10) : 0,
         stopHour: data.autoSched.stopHour !== undefined ? parseInt(data.autoSched.stopHour, 10) : 6,
-        stopMin: data.autoSched.stopMin !== undefined ? parseInt(data.autoSched.stopMin, 10) : 0
+        stopMin: data.autoSched.stopMin !== undefined ? parseInt(data.autoSched.stopMin, 10) : 0,
+        startEpoch: parseInt(data.autoSched.startEpoch || 0, 10) || 0,
+        endEpoch: parseInt(data.autoSched.endEpoch || 0, 10) || 0
       };
       const cbAuto = document.getElementById('checkAutoSchedEn');
       const selDay = document.getElementById('selectAutoSchedDay');
       const inpTime = document.getElementById('inputAutoSchedTime');
-      const qStart = document.getElementById('quickSchedStart');
-      const qStop = document.getElementById('quickSchedStop');
+      const qStartDt = document.getElementById('quickSchedStartDt');
+      const qStopDt = document.getElementById('quickSchedStopDt');
       const qBadge = document.getElementById('quickSchedBadge');
       const hhS = String(state.autoSched.hour).padStart(2, '0');
       const mmS = String(state.autoSched.minute).padStart(2, '0');
-      const hhE = String(state.autoSched.stopHour).padStart(2, '0');
-      const mmE = String(state.autoSched.stopMin).padStart(2, '0');
+      const toLocalDtStr = (ep) => {
+        const d = new Date(ep * 1000);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
       if (cbAuto && document.activeElement !== cbAuto) cbAuto.checked = state.autoSched.enabled;
       if (selDay && document.activeElement !== selDay) selDay.value = String(state.autoSched.day);
       if (inpTime && document.activeElement !== inpTime) inpTime.value = `${hhS}:${mmS}`;
-      if (qStart && document.activeElement !== qStart) qStart.value = `${hhS}:${mmS}`;
-      if (qStop && document.activeElement !== qStop) qStop.value = `${hhE}:${mmE}`;
-      if (qBadge) qBadge.textContent = state.autoSched.enabled ? `ARMED (${hhS}:${mmS} → ${hhE}:${mmE})` : 'OFF';
+      if (state.autoSched.startEpoch > 1700000000 && state.autoSched.endEpoch > state.autoSched.startEpoch) {
+        if (qStartDt && document.activeElement !== qStartDt) qStartDt.value = toLocalDtStr(state.autoSched.startEpoch);
+        if (qStopDt && document.activeElement !== qStopDt) qStopDt.value = toLocalDtStr(state.autoSched.endEpoch);
+        if (qBadge) qBadge.textContent = state.autoSched.enabled
+          ? `ARMED (${toLocalDtStr(state.autoSched.startEpoch).replace('T', ' ')} → ${toLocalDtStr(state.autoSched.endEpoch).replace('T', ' ')})`
+          : 'OFF';
+      } else {
+        const hhE = String(state.autoSched.stopHour).padStart(2, '0');
+        const mmE = String(state.autoSched.stopMin).padStart(2, '0');
+        if (qBadge) qBadge.textContent = state.autoSched.enabled ? `ARMED (${hhS}:${mmS} → ${hhE}:${mmE})` : 'OFF';
+      }
+    }
+    if (data.wifiTxPowerDbm !== undefined) {
+      state.system.wifiTxPowerDbm = parseFloat(data.wifiTxPowerDbm);
+    }
+    if (data.weeklyQuota) {
+      const wq = data.weeklyQuota;
+      const u = parseInt(wq.usedSec || 0, 10) || 0;
+      const q = parseInt(wq.quotaSec || 25200, 10) || 25200;
+      const o = parseInt(wq.overUsageSec || Math.max(0, u - q), 10) || 0;
+      state.weeklyQuota = {
+        usedSec: u,
+        quotaSec: q,
+        remainingSec: parseInt(wq.remainingSec !== undefined ? wq.remainingSec : Math.max(0, q - u), 10) || 0,
+        overUsageSec: o,
+        overUsage: wq.overUsage === true || u > q,
+        usedHours: parseFloat(wq.usedHours !== undefined ? wq.usedHours : (u / 3600.0)),
+        quotaHours: parseFloat(wq.quotaHours !== undefined ? wq.quotaHours : (q / 3600.0)),
+        overHours: parseFloat(wq.overHours !== undefined ? wq.overHours : (o / 3600.0))
+      };
+    }
+    if (Array.isArray(data.calendar)) {
+      data.calendar.forEach(item => {
+        if (item && item.d) {
+          state.calendarMap[item.d] = item;
+        }
+      });
+      try { localStorage.setItem('cyberrelay_calendar_cache', JSON.stringify(state.calendarMap)); } catch (e) {}
     }
 
     // Date & Time Sync & Sunday-to-Sunday Schedule fields
@@ -4698,14 +4850,16 @@ const App = (() => {
     }
   }
 
-  async function submitAutoSchedule(enabled, day, hour, minute, stopHour, stopMin, viaQuick = false) {
+  async function submitAutoSchedule(enabled, day, hour, minute, stopHour, stopMin, viaQuick = false, startEpoch = 0, endEpoch = 0) {
     const hS = Math.max(0, Math.min(23, parseInt(hour, 10) || 0));
     const mS = Math.max(0, Math.min(59, parseInt(minute, 10) || 0));
     const hE = Math.max(0, Math.min(23, parseInt(stopHour, 10) || 0));
     const mE = Math.max(0, Math.min(59, parseInt(stopMin, 10) || 0));
     const dVal = Number.isFinite(parseInt(day, 10)) ? parseInt(day, 10) : 255;
+    const sEp = parseInt(startEpoch || 0, 10) || 0;
+    const eEp = parseInt(endEpoch || 0, 10) || 0;
 
-    state.autoSched = { enabled: !!enabled, day: dVal, hour: hS, minute: mS, stopHour: hE, stopMin: mE };
+    state.autoSched = { enabled: !!enabled, day: dVal, hour: hS, minute: mS, stopHour: hE, stopMin: mE, startEpoch: sEp, endEpoch: eEp };
 
     const hhS = String(hS).padStart(2, '0');
     const mmS = String(mS).padStart(2, '0');
@@ -4713,22 +4867,26 @@ const App = (() => {
     const mmE = String(mE).padStart(2, '0');
     const cbAuto = document.getElementById('checkAutoSchedEn');
     const inpTime = document.getElementById('inputAutoSchedTime');
-    const qStart = document.getElementById('quickSchedStart');
-    const qStop = document.getElementById('quickSchedStop');
     const qBadge = document.getElementById('quickSchedBadge');
     if (cbAuto) cbAuto.checked = !!enabled;
     if (inpTime) inpTime.value = `${hhS}:${mmS}`;
-    if (qStart) qStart.value = `${hhS}:${mmS}`;
-    if (qStop) qStop.value = `${hhE}:${mmE}`;
-    if (qBadge) qBadge.textContent = enabled ? `ARMED (${hhS}:${mmS} → ${hhE}:${mmE})` : 'OFF';
+    if (qBadge) {
+      if (!enabled) qBadge.textContent = 'OFF';
+      else if (sEp > 1700000000 && eEp > sEp) {
+        const fmt = (ep) => new Date(ep * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        qBadge.textContent = `ARMED (${fmt(sEp)} → ${fmt(eEp)})`;
+      } else {
+        qBadge.textContent = `ARMED (${hhS}:${mmS} → ${hhE}:${mmE})`;
+      }
+    }
 
-    const payload = { enabled: !!enabled, day: dVal, hour: hS, minute: mS, stopHour: hE, stopMin: mE };
+    const payload = { enabled: !!enabled, day: dVal, hour: hS, minute: mS, stopHour: hE, stopMin: mE, startEpoch: sEp, endEpoch: eEp };
     if (state.connectionMode === 'cloud') {
       await sendFirebaseCommand('SET_AUTO_SCHEDULE', payload);
-      toast(`${viaQuick ? 'Schedule armed' : 'Auto-schedule ' + (enabled ? 'enabled' : 'paused')} (${hhS}:${mmS} → ${hhE}:${mmE}) via Cloud`, 'success');
+      toast(`${viaQuick ? 'Date+Time Schedule armed' : 'Auto-schedule ' + (enabled ? 'enabled' : 'paused')} via Cloud`, 'success');
     } else {
       await sendLocalEspCommand('set_auto_schedule', payload);
-      toast(`Schedule ${enabled ? 'armed' : 'paused'} on ESP8266 (${hhS}:${mmS} → ${hhE}:${mmE})`, 'success');
+      toast(`Date+Time Schedule ${enabled ? 'armed' : 'paused'} on ESP8266`, 'success');
     }
   }
 
@@ -4738,21 +4896,31 @@ const App = (() => {
     const timeStr = (document.getElementById('inputAutoSchedTime')?.value || '08:00').split(':');
     const hour = parseInt(timeStr[0] || '8', 10);
     const minute = parseInt(timeStr[1] || '0', 10);
-    const stopStr = (document.getElementById('quickSchedStop')?.value || `${String(state.autoSched.stopHour ?? 6).padStart(2, '0')}:${String(state.autoSched.stopMin ?? 0).padStart(2, '0')}`).split(':');
-    const stopHour = parseInt(stopStr[0] || '6', 10);
-    const stopMin = parseInt(stopStr[1] || '0', 10);
-    await submitAutoSchedule(enabled, day, hour, minute, stopHour, stopMin, false);
+    const stopHour = state.autoSched?.stopHour ?? 6;
+    const stopMin = state.autoSched?.stopMin ?? 0;
+    await submitAutoSchedule(enabled, day, hour, minute, stopHour, stopMin, false, 0, 0);
   }
 
   async function applyQuickSchedule() {
-    const startVal = (document.getElementById('quickSchedStart')?.value || '23:00').split(':');
-    const stopVal = (document.getElementById('quickSchedStop')?.value || '06:00').split(':');
-    const hour = parseInt(startVal[0] || '23', 10);
-    const minute = parseInt(startVal[1] || '0', 10);
-    const stopHour = parseInt(stopVal[0] || '6', 10);
-    const stopMin = parseInt(stopVal[1] || '0', 10);
-    const day = Number.isFinite(parseInt(state.autoSched?.day, 10)) ? parseInt(state.autoSched.day, 10) : 255;
-    await submitAutoSchedule(true, day, hour, minute, stopHour, stopMin, true);
+    const sRaw = document.getElementById('quickSchedStartDt')?.value || '';
+    const eRaw = document.getElementById('quickSchedStopDt')?.value || '';
+    if (!sRaw || !eRaw) {
+      toast('Select both Start Date & Time and End Date & Time first', 'error');
+      return;
+    }
+    const sDate = new Date(sRaw);
+    const eDate = new Date(eRaw);
+    if (isNaN(sDate.getTime()) || isNaN(eDate.getTime()) || eDate.getTime() <= sDate.getTime()) {
+      toast('End Date & Time must be after Start Date & Time', 'error');
+      return;
+    }
+    const startEpoch = Math.floor(sDate.getTime() / 1000);
+    const endEpoch = Math.floor(eDate.getTime() / 1000);
+    await submitAutoSchedule(true, sDate.getDay(), sDate.getHours(), sDate.getMinutes(), eDate.getHours(), eDate.getMinutes(), true, startEpoch, endEpoch);
+  }
+
+  async function pauseQuickSchedule() {
+    await submitAutoSchedule(false, 255, state.autoSched?.hour ?? 23, state.autoSched?.minute ?? 0, state.autoSched?.stopHour ?? 6, state.autoSched?.stopMin ?? 0, true, 0, 0);
   }
 
   function updateOtaPort500Ui() {
@@ -6221,6 +6389,48 @@ const App = (() => {
         ? `⚡ Power Calc: ${vVal.toFixed(1)} V × ${aVal.toFixed(2)} A = ${wVal.toFixed(1)} W Consuming Now • Session: ${sWh.toFixed(1)} Wh`
         : `⚡ Standby Load: ${vVal.toFixed(1)} V AC × 0.00 A = 0.0 W (Switch ON to draw ~${(chargerKw * 1000).toFixed(0)} W)`;
     }
+
+    // Update top Quick Power Strip (V, A, W, ESP Board W, Total ESP Wh, 2 dBm TX)
+    const qpV = document.getElementById('qpVolts');
+    const qpA = document.getElementById('qpAmps');
+    const qpW = document.getElementById('qpWatts');
+    const qpEw = document.getElementById('qpEspWatts');
+    const qpWh = document.getElementById('qpEspTotalWh');
+    const qpTx = document.getElementById('qpTxDbm');
+    if (qpV) qpV.textContent = `${vVal.toFixed(1)} V`;
+    if (qpA) qpA.textContent = `${aVal.toFixed(2)} A`;
+    if (qpW) qpW.textContent = `${wVal.toFixed(1)} W`;
+    if (qpEw) qpEw.textContent = `${espW.toFixed(2)} W`;
+    if (qpWh) qpWh.textContent = `${espTotalWh.toFixed(3)} Wh`;
+    if (qpTx) qpTx.textContent = `${(state.system.wifiTxPowerDbm ?? 2.0).toFixed(0)} dBm`;
+
+    // Update Flexible Weekly 7.0h Quota Bar & Red Over-Usage Indicator (Reqs 5 & 6)
+    const wq = state.weeklyQuota || {};
+    const usedH = parseFloat(wq.usedHours !== undefined ? wq.usedHours : ((wq.usedSec || 0) / 3600.0));
+    const quotaH = parseFloat(wq.quotaHours || state.config.onHours || 7.0);
+    const overH = parseFloat(wq.overHours !== undefined ? wq.overHours : Math.max(0, usedH - quotaH));
+    const isOver = !!(wq.overUsage || usedH > quotaH);
+    const pct = quotaH > 0 ? Math.min(100, Math.round((usedH / quotaH) * 100)) : 0;
+
+    const wqBadge = document.getElementById('weeklyQuotaStatusBadge');
+    const wqFill = document.getElementById('weeklyQuotaBarFill');
+    const wqSub = document.getElementById('weeklyQuotaSubtext');
+    if (wqBadge) {
+      wqBadge.className = 'quota-badge' + (isOver ? ' is-over-usage' : '');
+      wqBadge.textContent = isOver
+        ? `${usedH.toFixed(2)} / ${quotaH.toFixed(1)} hrs (OVER +${overH.toFixed(2)}h)`
+        : `${usedH.toFixed(2)} / ${quotaH.toFixed(1)} hrs`;
+    }
+    if (wqFill) {
+      wqFill.className = 'weekly-quota-fill' + (isOver ? ' is-over-usage' : '');
+      wqFill.style.width = `${isOver ? 100 : pct}%`;
+    }
+    if (wqSub) {
+      const leftH = Math.max(0, quotaH - usedH);
+      wqSub.textContent = isOver
+        ? `🔴 OVER USAGE ACTIVE: Exceeded weekly ${quotaH.toFixed(1)}h budget by +${overH.toFixed(2)} hrs!`
+        : `${leftH.toFixed(2)} hrs left this week — usable on any day (Sun–Sat). Exceeding 7h switches bar RED.`;
+    }
   }
 
   function updateConsoleBadges() {
@@ -7132,6 +7342,105 @@ const App = (() => {
         `).join('');
       }
     }
+    renderCalendar();
+  }
+
+  function shiftCalendarMonth(delta) {
+    let m = (state.calMonth !== undefined ? state.calMonth : new Date().getMonth()) + delta;
+    let y = state.calYear !== undefined ? state.calYear : new Date().getFullYear();
+    while (m < 0) { m += 12; y--; }
+    while (m > 11) { m -= 12; y++; }
+    state.calMonth = m;
+    state.calYear = y;
+    renderCalendar();
+  }
+
+  function selectCalendarDay(ymd) {
+    state.selectedCalDate = ymd;
+    renderCalendar();
+  }
+
+  async function fetchCalendarFromEsp() {
+    if (state.connectionMode !== 'local' || !state.espHost) {
+      toast('Calendar updates automatically via Cloud MQTT telemetry', 'info');
+      renderCalendar();
+      return;
+    }
+    try {
+      const res = await fetch(`${state.espHost.replace(/\/+$/, '')}/api/calendar`, { cache: 'no-store' });
+      const data = await safeParseJsonWithRaw(res);
+      if (res.ok && data && Array.isArray(data.days)) {
+        data.days.forEach(item => {
+          if (item && item.d) state.calendarMap[item.d] = item;
+        });
+        try { localStorage.setItem('cyberrelay_calendar_cache', JSON.stringify(state.calendarMap)); } catch (e) {}
+        renderCalendar();
+        toast('Calendar refreshed from ESP8266 flash!', 'success');
+      }
+    } catch (e) {
+      toast('Calendar sync error: ' + e.message, 'error');
+    }
+  }
+
+  function renderCalendar() {
+    const grid = document.getElementById('calendarGrid');
+    const titleEl = document.getElementById('calMonthTitle');
+    const detailEl = document.getElementById('calendarDayDetail');
+    if (!grid) return;
+
+    const year = state.calYear !== undefined ? state.calYear : new Date().getFullYear();
+    const month = state.calMonth !== undefined ? state.calMonth : new Date().getMonth();
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    if (titleEl) titleEl.textContent = `${monthNames[month]} ${year}`;
+
+    const firstDow = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const nowD = new Date();
+    const todayYmd = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
+    if (!state.selectedCalDate) state.selectedCalDate = todayYmd;
+
+    const map = state.calendarMap || {};
+    let html = '';
+    for (let i = 0; i < firstDow; i++) {
+      html += '<div class="cal-cell is-empty"></div>';
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const ymd = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const rec = map[ymd];
+      const runSec = rec ? parseInt(rec.s || 0, 10) : 0;
+      const overSec = rec ? parseInt(rec.o || 0, 10) : 0;
+      const hrs = (runSec / 3600.0).toFixed(1);
+      const auth = rec ? (rec.la || (rec.a ? rec.a.split(',')[0] : '')) : '';
+      const cls = [
+        'cal-cell',
+        ymd === todayYmd ? 'is-today' : '',
+        ymd === state.selectedCalDate ? 'is-selected' : '',
+        overSec > 0 ? 'is-over-usage' : (runSec > 0 ? 'has-usage' : '')
+      ].filter(Boolean).join(' ');
+      html += `<div class="${cls}" onclick="App.selectCalendarDay('${ymd}')">
+        <span class="cal-day-num">${d}</span>
+        ${runSec > 0 ? `<span class="cal-hrs">${hrs}h</span>` : ''}
+        ${auth ? `<span class="cal-auth">${escapeHtml(auth)}</span>` : ''}
+      </div>`;
+    }
+    grid.innerHTML = html;
+
+    if (detailEl) {
+      const sel = map[state.selectedCalDate];
+      if (!sel) {
+        detailEl.innerHTML = `<strong>📅 ${escapeHtml(state.selectedCalDate)}</strong><br>No relay runtime or user access recorded for this date.`;
+      } else {
+        const s = parseInt(sel.s || 0, 10);
+        const o = parseInt(sel.o || 0, 10);
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        detailEl.innerHTML = `
+          <strong>📅 ${escapeHtml(sel.d)}</strong> • <strong>Runtime:</strong> ${h}h ${m}m (${(s / 3600).toFixed(2)} hrs) • <strong>Cycles:</strong> ${sel.c || 0}<br>
+          <strong>Over-Usage:</strong> ${o > 0 ? `<span style="color:#fca5a5;">+${(o / 3600).toFixed(2)} hrs RED</span>` : '0.00 hrs (Within 7h Quota)'}<br>
+          <strong>Authors Accessed / Triggered:</strong> ${escapeHtml(sel.a || sel.la || 'System')}
+        `;
+      }
+    }
   }
 
   function copyBriefReport() {
@@ -7228,6 +7537,10 @@ const App = (() => {
     saveTimers,
     saveAutoSchedule,
     applyQuickSchedule,
+    pauseQuickSchedule,
+    shiftCalendarMonth,
+    selectCalendarDay,
+    fetchCalendarFromEsp,
     openCloudConfigModal,
     closeCloudConfigModal,
     saveCloudSettings,

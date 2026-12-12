@@ -61,8 +61,9 @@
 #define OTA_PORT                  500      // Dedicated OTA Updater HTTP Port (:500)
 #define ARDUINO_OTA_PORT          8266     // Dedicated ArduinoIDE OTA Port (avoids TCP 500 port collision)
 #define OTA_PORT_500_DEFAULT      true     // Default state persisted in Flash (/settings.json)
-#define EEPROM_BACKUP_MAGIC       0xA7E95302UL // Dedicated EEPROM (0x3FB000) NV partition signature
+#define EEPROM_BACKUP_MAGIC       0xA7E95303UL // Dedicated EEPROM (0x3FB000) NV partition signature
 #define DEVICE_NAME               "AetherVolt-Core-8266"
+#define WIFI_TX_POWER_DBM         2.0f     // Shrink Wi-Fi TX power to 2 dBm for limited small room range + low current draw
 #define WATCHDOG_TIMEOUT_SEC      8        // ESP8266 Hardware Watchdog (8 seconds)
 #define MIN_SAFE_HEAP_BYTES       5200     // Software Watchdog heap floor protection
 #define TIME_WIFI_PRIORITY_SEC    10       // Priority 1: allow Wi-Fi NTP 10s before falling back to Phone AP time
@@ -160,7 +161,7 @@
 #define MQTT_BROKER_FALLBACK      "broker.emqx.io"
 #define MQTT_BROKER_PORT          1883
 #define MQTT_TOPIC_PREFIX         "cyberrelay/yash_gajjar_8266"
-#define MQTT_SYNC_INTERVAL_MS     4000
+#define MQTT_SYNC_INTERVAL_MS     3000
 
 // Multi-Phone Push Alert Channel (ntfy.sh) for suspicious activity alerts
 #define NTFY_ALERT_HOST           "ntfy.sh"
@@ -169,7 +170,7 @@
 // Primary and fallback Firebase endpoints for cyber-relay-rtos-default-rtdb
 #define FIREBASE_HOST             "cyber-relay-rtos-default-rtdb-default-rtdb.firebaseio.com"
 #define FIREBASE_HOST_FALLBACK    "cyber-relay-rtos-default-rtdb.firebaseio.com"
-#define FIREBASE_AUTH             "YOUR_FIREBASE_DATABASE_SECRET" // Or Firebase Auth Token
+#define FIREBASE_AUTH             "b7a22fa5bc01d1962d398c5b0cc9a8b2b08aa603" // Or Firebase Auth Token
 #define FIREBASE_SYNC_INTERVAL_MS 5000 // Cloud sync frequency
 
 // -------------------------------------------------------------------------

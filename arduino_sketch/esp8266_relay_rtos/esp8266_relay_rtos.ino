@@ -85,8 +85,9 @@ void setup() {
   // 2. Initialize Hardware Relay & Touch State Manager
   stateManager.begin();
 
-  // 3. Configure Wi-Fi Dual AP + Station Mode (disable WiFi modem sleep so phone AP stays fast!)
+  // 3. Configure Wi-Fi Dual AP + Station Mode & Shrink TX Power to 2 dBm (Req 9: Small Area + Lower Power)
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setOutputPower(WIFI_TX_POWER_DBM);
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
   WiFi.softAPConfig(
     IPAddress(192, 168, 4, 1),
@@ -96,15 +97,16 @@ void setup() {
 
   bool apStarted = WiFi.softAP(WIFI_AP_SSID, strlen(WIFI_AP_PASSWORD) ? WIFI_AP_PASSWORD : NULL, WIFI_AP_CHANNEL, false, WIFI_AP_MAX_CONN);
   if (apStarted) {
-    Serial.printf("[WIFI] Access Point '%s' initialized.\n", WIFI_AP_SSID);
+    Serial.printf("[WIFI] Access Point '%s' initialized (TX Power=%.1f dBm).\n", WIFI_AP_SSID, WIFI_TX_POWER_DBM);
     Serial.printf("[WIFI] Connect to Wi-Fi and browse to: http://%s\n", WiFi.softAPIP().toString().c_str());
-    stateManager.addSystemLog("AP_START", (String("SoftAP '") + WIFI_AP_SSID + "' up on " + WiFi.softAPIP().toString()).c_str());
+    stateManager.addSystemLog("AP_START", (String("SoftAP '") + WIFI_AP_SSID + "' up (2 dBm)").c_str());
   }
 
   #if ENABLE_INTERNET_WIFI
     if (strlen(WIFI_STA_SSID) > 0 && strcmp(WIFI_STA_SSID, "Home_WiFi_Name") != 0) {
       WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASSWORD);
-      Serial.printf("[WIFI] Connecting to Internet Router: %s\n", WIFI_STA_SSID);
+      WiFi.setOutputPower(WIFI_TX_POWER_DBM);
+      Serial.printf("[WIFI] Connecting to Internet Router: %s (TX=%.1f dBm)\n", WIFI_STA_SSID, WIFI_TX_POWER_DBM);
       stateManager.addSystemLog("WIFI_STA", (String("Connecting to ") + WIFI_STA_SSID).c_str());
     }
   #endif

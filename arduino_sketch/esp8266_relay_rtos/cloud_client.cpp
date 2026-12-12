@@ -11,6 +11,7 @@ CloudClient cloudClient;
 CloudClient::CloudClient() :
   _mqttConnected(false),
   _useFallback(false),
+  _primaryFailCount(0),
   _lastConnectAttemptMs(0),
   _lastPublishMs(0),
   _lastPingMs(0),
@@ -40,11 +41,21 @@ bool CloudClient::connectMqtt() {
   if (WiFi.status() != WL_CONNECTED) return false;
   _tcp.stop();
 
+  // Always prefer Primary broker (hivemq) to prevent split-brain with App; fall back only after 2 consecutive primary failures
+  if (_primaryFailCount < 2) {
+    _useFallback = false;
+  }
   const char* broker = _useFallback ? MQTT_BROKER_FALLBACK : MQTT_BROKER_PRIMARY;
-  _tcp.setTimeout(600);
+  _tcp.setTimeout(900);
   if (!_tcp.connect(broker, MQTT_BROKER_PORT)) {
     Serial.printf("[CLOUD-MQTT] TCP connect failed to %s:%d\n", broker, MQTT_BROKER_PORT);
-    _useFallback = !_useFallback;
+    if (!_useFallback) {
+      _primaryFailCount++;
+      if (_primaryFailCount >= 2) _useFallback = true;
+    } else {
+      _useFallback = false;
+      _primaryFailCount = 0;
+    }
     return false;
   }
   _tcp.setNoDelay(true);
@@ -106,6 +117,7 @@ bool CloudClient::connectMqtt() {
   }
 
   _mqttConnected = true;
+  _primaryFailCount = 0;
   _lastRxMs = millis();
   _lastPingMs = millis();
 
@@ -178,7 +190,13 @@ bool CloudClient::mqttPublish(const char* topic, const String& payload, bool ret
 void CloudClient::sendPingReq() {
   if (!_mqttConnected || !_tcp.connected()) return;
   uint8_t ping[2] = { 0xC0, 0x00 };
-  _tcp.write(ping, 2);
+  if (_tcp.write(ping, 2) != 2) {
+    Serial.println(F("[CLOUD-MQTT] PINGREQ write failed -> Reconnecting..."));
+    _mqttConnected = false;
+    _tcp.stop();
+    return;
+  }
+  _tcp.flush();
 }
 
 void CloudClient::publishTelemetryNow() {
@@ -186,7 +204,12 @@ void CloudClient::publishTelemetryNow() {
   // Pass includeLogs=false so Serial/Syslogs stay Local AP only!
   String json = stateManager.getStatusJson(nullptr, nullptr, false);
   String topic = String(MQTT_TOPIC_PREFIX) + "/telemetry";
-  mqttPublish(topic.c_str(), json, true);
+  if (!mqttPublish(topic.c_str(), json, true)) {
+    Serial.println(F("[CLOUD-MQTT] Telemetry publish failed -> Resetting socket for clean reconnect"));
+    _mqttConnected = false;
+    _tcp.stop();
+    return;
+  }
   stateManager.clearTelemetryDirty();
 }
 
@@ -357,6 +380,7 @@ void CloudClient::processCommandPayload(const String& payload) {
     stateManager.triggerRelay(relayId, requestedBy, oneTimeToken);
   } else if (strcmp(action, "CANCEL") == 0) {
     stateManager.cancelRelay(relayId, requestedBy);
+    stateManager.recordAuthorActivity(requestedBy, false);
   } else if (strcmp(action, "RESTART") == 0 || strcmp(action, "RESTART_RELAY") == 0) {
     stateManager.restartRelay(relayId, requestedBy);
   } else if (strcmp(action, "TOGGLE") == 0) {
@@ -431,8 +455,11 @@ void CloudClient::processCommandPayload(const String& payload) {
     uint8_t hr = doc["hour"] | 22;
     uint8_t mn = doc["minute"] | 0;
     uint8_t shr = doc.containsKey("stopHour") ? (doc["stopHour"] | 255) : 255;
-    uint8_t smn = doc.containsKey("stopMinute") ? (doc["stopMinute"] | 255) : 255;
-    stateManager.setAutoSchedule(en, day, hr, mn, shr, smn);
+    uint8_t smn = doc.containsKey("stopMin") ? (doc["stopMin"] | 255) : (doc.containsKey("stopMinute") ? (doc["stopMinute"] | 255) : 255);
+    uint32_t sEp = doc["startEpoch"] | 0;
+    uint32_t eEp = doc["endEpoch"] | 0;
+    stateManager.setAutoSchedule(en, day, hr, mn, shr, smn, sEp, eEp);
+    stateManager.recordAuthorActivity(requestedBy, false);
   } else if (strcmp(action, "SET_OTA_PORT") == 0 || strcmp(action, "SET_OTA_PORT_500") == 0) {
     bool en = doc["enabled"] | true;
     stateManager.setOtaPort500Enabled(en);
@@ -474,9 +501,9 @@ void CloudClient::update() {
 
   if (!_mqttConnected || !_tcp.connected()) {
     _mqttConnected = false;
-    // Back off retries when a SoftAP client is connected so AP never stalls
-    unsigned long retryInterval = (WiFi.softAPgetStationNum() > 0) ? 25000UL : 12000UL;
-    if (now - _lastConnectAttemptMs >= retryInterval) {
+    // Fast 4s reconnect when Wi-Fi STA is up (10s if SoftAP client active so AP stays crisp)
+    unsigned long retryInterval = (WiFi.softAPgetStationNum() > 0) ? 10000UL : 4000UL;
+    if (_lastConnectAttemptMs == 0 || (now - _lastConnectAttemptMs >= retryInterval)) {
       _lastConnectAttemptMs = now;
       connectMqtt();
     }
@@ -486,16 +513,16 @@ void CloudClient::update() {
   // Receive real-time cloud commands / PINGRESP
   handleIncoming();
 
-  // Half-open TCP / silent broker disconnect watchdog (>55s without any RX packet -> force clean reconnect!)
-  if (_mqttConnected && (now - _lastRxMs >= 55000UL)) {
-    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (55s) -> Reconnecting to broker..."));
+  // Half-open TCP / silent broker disconnect watchdog (>42s without any RX packet -> force clean reconnect!)
+  if (_mqttConnected && (now - _lastRxMs >= 42000UL)) {
+    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (42s) -> Reconnecting to broker..."));
     _mqttConnected = false;
     _tcp.stop();
     return;
   }
 
-  // Keepalive ping every 18 seconds (well inside 60s broker keepalive)
-  if (now - _lastPingMs >= 18000UL) {
+  // Keepalive ping every 15 seconds (well inside 60s broker keepalive)
+  if (now - _lastPingMs >= 15000UL) {
     _lastPingMs = now;
     sendPingReq();
   }

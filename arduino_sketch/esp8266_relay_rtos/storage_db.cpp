@@ -16,11 +16,12 @@ static uint32_t computeNvChecksum(const ProtectedNvBackup& b) {
 
 StorageDB storageDB;
 
-StorageDB::StorageDB() : _userCount(0), _fsMounted(false), _extraLogCount(0) {
+StorageDB::StorageDB() : _userCount(0), _fsMounted(false), _extraLogCount(0), _calendarCount(0) {
   memset(_users, 0, sizeof(_users));
   memset(&_analytics, 0, sizeof(_analytics));
   memset(&_oneTimeReq, 0, sizeof(_oneTimeReq));
   memset(_extraLogs, 0, sizeof(_extraLogs));
+  memset(_calendarDays, 0, sizeof(_calendarDays));
   memset(_otps, 0, sizeof(_otps));
   strncpy(_analytics.currentMonthYear, "December 2026", sizeof(_analytics.currentMonthYear) - 1);
   _analytics.totalOnSeconds = 0;
@@ -68,9 +69,10 @@ bool StorageDB::begin() {
     saveUsersToFile();
   }
 
-  // Load monthly analytics & extra time audit logs
+  // Load monthly analytics, calendar history & extra time audit logs
   bool hasAnalytics = loadAnalytics(_analytics);
   loadExtraTimeLogs();
+  loadCalendar();
 
   // If LittleFS was freshly formatted/missing after firmware update, auto-restore from dedicated EEPROM (0x3FB000) partition!
   ProtectedNvBackup bk;
@@ -101,6 +103,8 @@ bool StorageDB::begin() {
       st.autoSchedMin = bk.autoSchedMin;
       st.autoSchedStopHour = bk.autoSchedStopHour;
       st.autoSchedStopMin = bk.autoSchedStopMin;
+      st.autoSchedStartEpoch = bk.autoSchedStartEpoch;
+      st.autoSchedEndEpoch = bk.autoSchedEndEpoch;
       st.sundayChargedSec = bk.sundayChargedSec;
       st.sundayWindowEpoch = bk.sundayWindowEpoch;
       st.targetEndEpoch = bk.targetEndEpoch;
@@ -634,6 +638,8 @@ bool StorageDB::loadScheduleTime(ScheduleTimeStore& store) {
   store.autoSchedMin = 0;
   store.autoSchedStopHour = 5;
   store.autoSchedStopMin = 0;
+  store.autoSchedStartEpoch = 0;
+  store.autoSchedEndEpoch = 0;
   store.sundayChargedSec = 0;
   store.sundayWindowEpoch = 0;
   store.valid = false;
@@ -666,6 +672,8 @@ bool StorageDB::loadScheduleTime(ScheduleTimeStore& store) {
   store.autoSchedMin = doc["autoSchedMin"] | 0;
   store.autoSchedStopHour = doc["autoSchedStopH"] | 5;
   store.autoSchedStopMin = doc["autoSchedStopM"] | 0;
+  store.autoSchedStartEpoch = doc["autoSchedStartEp"] | 0;
+  store.autoSchedEndEpoch = doc["autoSchedEndEp"] | 0;
   store.sundayChargedSec = doc["sunChgSec"] | 0;
   store.sundayWindowEpoch = doc["sunWinEp"] | 0;
   store.valid = doc["valid"] | (store.lastKnownEpoch > 1700000000UL);
@@ -691,6 +699,8 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   doc["autoSchedMin"] = store.autoSchedMin;
   doc["autoSchedStopH"] = store.autoSchedStopHour;
   doc["autoSchedStopM"] = store.autoSchedStopMin;
+  doc["autoSchedStartEp"] = store.autoSchedStartEpoch;
+  doc["autoSchedEndEp"] = store.autoSchedEndEpoch;
   doc["sunChgSec"] = store.sundayChargedSec;
   doc["sunWinEp"] = store.sundayWindowEpoch;
   doc["valid"] = store.valid;
@@ -716,6 +726,8 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.autoSchedMin = store.autoSchedMin;
   bk.autoSchedStopHour = store.autoSchedStopHour;
   bk.autoSchedStopMin = store.autoSchedStopMin;
+  bk.autoSchedStartEpoch = store.autoSchedStartEpoch;
+  bk.autoSchedEndEpoch = store.autoSchedEndEpoch;
   bk.totalOnSeconds = _analytics.totalOnSeconds;
   bk.totalOffSeconds = _analytics.totalOffSeconds;
   bk.totalCyclesCount = _analytics.totalCyclesCount;
@@ -725,6 +737,120 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.targetEndEpoch = store.targetEndEpoch;
   saveNvBackup(bk);
   return true;
+}
+
+bool StorageDB::loadCalendar() {
+  _calendarCount = 0;
+  if (!_fsMounted || !LittleFS.exists("/calendar.json")) {
+    return false;
+  }
+  File f = LittleFS.open("/calendar.json", "r");
+  if (!f) return false;
+  DynamicJsonDocument doc(3072);
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err) return false;
+
+  JsonArray arr = doc["days"].as<JsonArray>();
+  for (JsonObject obj : arr) {
+    if (_calendarCount >= MAX_CALENDAR_DAYS) break;
+    DailyCalendarEntry& e = _calendarDays[_calendarCount];
+    strncpy(e.dateStr, obj["d"] | "", sizeof(e.dateStr) - 1);
+    e.dateStr[sizeof(e.dateStr) - 1] = '\0';
+    e.runSeconds = obj["s"] | 0;
+    e.cycles = obj["c"] | 0;
+    e.overSec = obj["o"] | 0;
+    strncpy(e.lastAuthor, obj["la"] | "System", sizeof(e.lastAuthor) - 1);
+    e.lastAuthor[sizeof(e.lastAuthor) - 1] = '\0';
+    strncpy(e.authors, obj["a"] | "System", sizeof(e.authors) - 1);
+    e.authors[sizeof(e.authors) - 1] = '\0';
+    if (strlen(e.dateStr) >= 8) _calendarCount++;
+  }
+  return true;
+}
+
+bool StorageDB::saveCalendar() {
+  if (!_fsMounted) return false;
+  DynamicJsonDocument doc(3072);
+  JsonArray arr = doc.createNestedArray("days");
+  for (int i = 0; i < _calendarCount; i++) {
+    JsonObject obj = arr.createNestedObject();
+    obj["d"] = _calendarDays[i].dateStr;
+    obj["s"] = _calendarDays[i].runSeconds;
+    obj["c"] = _calendarDays[i].cycles;
+    obj["o"] = _calendarDays[i].overSec;
+    obj["la"] = _calendarDays[i].lastAuthor;
+    obj["a"] = _calendarDays[i].authors;
+  }
+  File f = LittleFS.open("/calendar.json", "w");
+  if (!f) return false;
+  serializeJson(doc, f);
+  f.close();
+  return true;
+}
+
+void StorageDB::recordDailyAccess(const char* dateYmd, const char* author, bool isTrigger, uint32_t addRunSec, bool isOverUsage) {
+  if (!dateYmd || strlen(dateYmd) < 8 || dateYmd[0] != '2') return;
+  int found = -1;
+  for (int i = 0; i < _calendarCount; i++) {
+    if (strncmp(_calendarDays[i].dateStr, dateYmd, sizeof(_calendarDays[i].dateStr) - 1) == 0) {
+      found = i;
+      break;
+    }
+  }
+  if (found == -1) {
+    if (_calendarCount >= MAX_CALENDAR_DAYS) {
+      for (int i = 0; i < MAX_CALENDAR_DAYS - 1; i++) {
+        _calendarDays[i] = _calendarDays[i + 1];
+      }
+      _calendarCount = MAX_CALENDAR_DAYS - 1;
+    }
+    found = _calendarCount++;
+    memset(&_calendarDays[found], 0, sizeof(DailyCalendarEntry));
+    strncpy(_calendarDays[found].dateStr, dateYmd, sizeof(_calendarDays[found].dateStr) - 1);
+  }
+  DailyCalendarEntry& e = _calendarDays[found];
+  if (addRunSec > 0) {
+    e.runSeconds += addRunSec;
+    if (isOverUsage) e.overSec += addRunSec;
+  }
+  if (isTrigger) {
+    e.cycles++;
+  }
+  if (author && strlen(author) > 0 && strcmp(author, "APP_USER") != 0) {
+    strncpy(e.lastAuthor, author, sizeof(e.lastAuthor) - 1);
+    e.lastAuthor[sizeof(e.lastAuthor) - 1] = '\0';
+    if (strlen(e.authors) == 0) {
+      strncpy(e.authors, author, sizeof(e.authors) - 1);
+      e.authors[sizeof(e.authors) - 1] = '\0';
+    } else if (strstr(e.authors, author) == nullptr) {
+      size_t curLen = strlen(e.authors);
+      if (curLen + 2 + strlen(author) < sizeof(e.authors)) {
+        strcat(e.authors, ", ");
+        strcat(e.authors, author);
+      }
+    }
+  }
+  if (isTrigger) {
+    saveCalendar();
+  }
+}
+
+String StorageDB::getCalendarJson() {
+  DynamicJsonDocument doc(3072);
+  JsonArray arr = doc.createNestedArray("days");
+  for (int i = 0; i < _calendarCount; i++) {
+    JsonObject obj = arr.createNestedObject();
+    obj["d"] = _calendarDays[i].dateStr;
+    obj["s"] = _calendarDays[i].runSeconds;
+    obj["c"] = _calendarDays[i].cycles;
+    obj["o"] = _calendarDays[i].overSec;
+    obj["la"] = _calendarDays[i].lastAuthor;
+    obj["a"] = _calendarDays[i].authors;
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
 }
 
 bool StorageDB::saveNvBackup(const ProtectedNvBackup& backup) {

@@ -99,15 +99,22 @@ public:
   String getDayOfWeekName() const;
   bool isSundayScheduleEnabled() const { return _sundayScheduleEnabled; }
   void setSundayScheduleEnabled(bool enabled);
-  void setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8_t minute, uint8_t stopHour = 255, uint8_t stopMin = 255);
+  void setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8_t minute, uint8_t stopHour = 255, uint8_t stopMin = 255, uint32_t startEpoch = 0, uint32_t endEpoch = 0);
   bool isAutoScheduleEnabled() const { return _autoSchedEnabled; }
   int8_t getAutoSchedDay() const { return _autoSchedDay; }
   uint8_t getAutoSchedHour() const { return _autoSchedHour; }
   uint8_t getAutoSchedMin() const { return _autoSchedMin; }
   uint8_t getAutoSchedStopHour() const { return _autoSchedStopHour; }
   uint8_t getAutoSchedStopMin() const { return _autoSchedStopMin; }
+  uint32_t getAutoSchedStartEpoch() const { return _autoSchedStartEpoch; }
+  uint32_t getAutoSchedEndEpoch() const { return _autoSchedEndEpoch; }
   bool isSundayPendingExt() const { return _sundayPendingExt; }
   uint32_t getPendingSundaySec() const;
+  uint32_t getWeeklyUsedSec() const { return _sundayChargedSec; }
+  uint32_t getWeeklyQuotaSec() const;
+  uint32_t getWeeklyOverUsageSec() const;
+  bool isWeeklyOverUsage() const { return _sundayChargedSec > getWeeklyQuotaSec(); }
+  void recordAuthorActivity(const char* author, bool isTrigger = false);
   void persistNow() { persistAllRelays(); }
   void safeRestart(const char* source = "MODBUS_81");
   void safeShutdown(const char* source = "MODBUS_81");
@@ -227,6 +234,8 @@ private:
   uint8_t _autoSchedMin;
   uint8_t _autoSchedStopHour;
   uint8_t _autoSchedStopMin;
+  uint32_t _autoSchedStartEpoch;
+  uint32_t _autoSchedEndEpoch;
   uint32_t _lastAutoTrigMinute;
   uint32_t _lastAutoStopMinute;
   uint32_t _sundayChargedSec;

@@ -356,7 +356,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 20V10M12 20V4M6 20v-6" />
             </svg>
-            <span>Monthly Analytics</span>
+            <span>Analytics &amp; Calendar</span>
           </div>
           <span class="nav-badge" id="navDutyBadge">16.8%</span>
         </button>
@@ -827,24 +827,52 @@
               </button>
             </div>
 
-            <!-- COMPACT PRE-SCHEDULE CONTAINER (Start & Stop Time + Single Schedule Button, Req 2 & 9) -->
+            <!-- WEEKLY 7.0h FLEXIBLE QUOTA BAR + RED OVER-USAGE INDICATOR (Req 5 & 6) -->
+            <div id="weeklyQuotaBox" class="weekly-quota-box">
+              <div class="weekly-quota-head">
+                <span>📊 Weekly Budget (Any Day • Over-Usage Allowed)</span>
+                <strong id="weeklyQuotaStatusBadge" class="quota-badge">0.00 / 7.0 hrs</strong>
+              </div>
+              <div class="weekly-quota-track">
+                <div id="weeklyQuotaBarFill" class="weekly-quota-fill" style="width: 0%;"></div>
+              </div>
+              <div id="weeklyQuotaSubtext" class="weekly-quota-sub">
+                7.00 hrs remaining this week (usable Sun–Sat). Continues past 7h in RED Over-Usage mode.
+              </div>
+            </div>
+
+            <!-- LIVE POWER TELEMETRY STRIP (Watts, Volts, Amps, Total ESP Wh, ESP Board Watts, 2 dBm TX, Req 4 & 9) -->
+            <div id="quickPowerStrip" class="quick-power-strip">
+              <div class="qp-pill"><span>VOLTAGE</span><strong id="qpVolts">230.0 V</strong></div>
+              <div class="qp-pill"><span>CURRENT</span><strong id="qpAmps">0.00 A</strong></div>
+              <div class="qp-pill"><span>LOAD WATTS</span><strong id="qpWatts">0.0 W</strong></div>
+              <div class="qp-pill"><span>ESP BOARD</span><strong id="qpEspWatts">0.34 W</strong></div>
+              <div class="qp-pill"><span>ESP TOTAL</span><strong id="qpEspTotalWh">0.000 Wh</strong></div>
+              <div class="qp-pill"><span>WIFI TX</span><strong id="qpTxDbm">2 dBm</strong></div>
+            </div>
+
+            <!-- FULL DATE & TIME PRE-SCHEDULE CONTAINER (Start Date/Time -> End Date/Time, Req 3) -->
             <div id="quickScheduleContainer" class="compact-sched-box">
               <div class="compact-sched-head">
-                <span>📅 Auto Switch Schedule (Start &rarr; Stop)</span>
+                <span>📅 Auto Date &amp; Time Schedule (Start &rarr; End)</span>
                 <span id="quickSchedBadge" class="ota-file-name">OFF</span>
               </div>
               <div class="compact-sched-row">
                 <label class="sched-field">
-                  <span>Start</span>
-                  <input type="time" id="quickSchedStart" value="23:00">
+                  <span>Start Date &amp; Time</span>
+                  <input type="datetime-local" id="quickSchedStartDt">
                 </label>
                 <label class="sched-field">
-                  <span>Stop</span>
-                  <input type="time" id="quickSchedStop" value="06:00">
+                  <span>End Date &amp; Time</span>
+                  <input type="datetime-local" id="quickSchedStopDt">
                 </label>
                 <button type="button" id="btnQuickSchedule" class="glass-button btn-primary compact-sched-btn"
                   onclick="App.applyQuickSchedule()">
                   <span>📅 Schedule</span>
+                </button>
+                <button type="button" id="btnPauseQuickSchedule" class="glass-button btn-secondary compact-sched-btn"
+                  onclick="App.pauseQuickSchedule()" title="Clear / Pause Schedule">
+                  <span>⏸️ Pause</span>
                 </button>
               </div>
             </div>
@@ -1381,6 +1409,32 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- ACTIVITY CALENDAR CARD: Daily Runtime Hours + Over-Usage + Accessing Authors (Req 7) -->
+          <div id="activityCalendarCard" class="grid-card glass-card" style="margin-top: 20px;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="eyebrow">DAILY AUDIT &amp; AUTHOR CALENDAR (LOCAL + CLOUD SYNCED)</span>
+                <h2>📅 Runtime &amp; Author Access Calendar</h2>
+                <p class="card-subtext">View daily charging hours, red over-usage days (&gt;7h/wk), and which author accessed or triggered the relay.</p>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="glass-button btn-secondary" style="padding:6px 10px; font-size:0.78rem;" onclick="App.shiftCalendarMonth(-1)">◀ Prev</button>
+                <strong id="calMonthTitle" style="font-family:var(--font-mono); font-size:0.86rem; min-width:120px; text-align:center;">December 2026</strong>
+                <button type="button" class="glass-button btn-secondary" style="padding:6px 10px; font-size:0.78rem;" onclick="App.shiftCalendarMonth(1)">Next ▶</button>
+                <button type="button" class="glass-button btn-primary" style="padding:6px 10px; font-size:0.78rem;" onclick="App.fetchCalendarFromEsp()">🔄</button>
+              </div>
+            </div>
+
+            <div class="cal-dow-row">
+              <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+            </div>
+            <div id="calendarGrid" class="cal-grid"></div>
+
+            <div id="calendarDayDetail" class="cal-detail-box">
+              Tap any day on the calendar above to inspect exact runtime hours, cycles, over-usage, and operator/author activity.
             </div>
           </div>
         </section>

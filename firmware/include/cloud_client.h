@@ -18,6 +18,7 @@ private:
   WiFiClient _tcp;
   bool _mqttConnected;
   bool _useFallback;
+  uint8_t _primaryFailCount;
   unsigned long _lastConnectAttemptMs;
   unsigned long _lastPublishMs;
   unsigned long _lastPingMs;

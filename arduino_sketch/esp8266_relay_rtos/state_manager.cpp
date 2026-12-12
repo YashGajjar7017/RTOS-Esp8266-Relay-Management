@@ -44,6 +44,8 @@ StateManager::StateManager() :
   _autoSchedMin(0),
   _autoSchedStopHour(5),
   _autoSchedStopMin(0),
+  _autoSchedStartEpoch(0),
+  _autoSchedEndEpoch(0),
   _lastAutoTrigMinute(0),
   _lastAutoStopMinute(0),
   _sundayChargedSec(0),
@@ -362,6 +364,8 @@ void StateManager::begin() {
     _autoSchedMin = sched.autoSchedMin;
     _autoSchedStopHour = (sched.autoSchedStopHour < 24) ? sched.autoSchedStopHour : 5;
     _autoSchedStopMin = (sched.autoSchedStopMin < 60) ? sched.autoSchedStopMin : 0;
+    _autoSchedStartEpoch = sched.autoSchedStartEpoch;
+    _autoSchedEndEpoch = sched.autoSchedEndEpoch;
     _sundayChargedSec = sched.sundayChargedSec;
     _sundayWindowEpoch = sched.sundayWindowEpoch;
     if (sched.lastKnownEpoch > 1700000000UL) {
@@ -509,6 +513,17 @@ static void formatLocalDateTime(uint32_t epoch, int32_t tzSec, char* outBuf, siz
     tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday, tmVal.tm_hour, tmVal.tm_min);
 }
 
+static void formatLocalYmd(uint32_t epoch, int32_t tzSec, char* outBuf, size_t len) {
+  if (epoch < 1700000000UL || !outBuf || len < 11) {
+    if (outBuf && len > 0) outBuf[0] = '\0';
+    return;
+  }
+  time_t localT = (time_t)(epoch + tzSec);
+  struct tm tmVal;
+  gmtime_r(&localT, &tmVal);
+  snprintf(outBuf, len, "%04d-%02d-%02d", tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday);
+}
+
 static void formatLocalMonthYear(uint32_t epoch, int32_t tzSec, char* outBuf, size_t len) {
   if (epoch < 1700000000UL) {
     strncpy(outBuf, "December 2026", len - 1);
@@ -570,12 +585,31 @@ void StateManager::setSundayScheduleEnabled(bool enabled) {
   markPersistPending();
 }
 
-void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8_t minute, uint8_t stopHour, uint8_t stopMin) {
+void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8_t minute, uint8_t stopHour, uint8_t stopMin, uint32_t startEpoch, uint32_t endEpoch) {
   _autoSchedEnabled = enabled;
   _autoSchedDay = (day >= -1 && day <= 6) ? day : -1;
   _autoSchedHour = (hour < 24) ? hour : 22;
   _autoSchedMin = (minute < 60) ? minute : 0;
-  if (stopHour < 24 && stopMin < 60) {
+  _autoSchedStartEpoch = (startEpoch > 1700000000UL) ? startEpoch : 0;
+  _autoSchedEndEpoch = (endEpoch > _autoSchedStartEpoch) ? endEpoch : 0;
+
+  if (_autoSchedStartEpoch > 0 && _autoSchedEndEpoch > _autoSchedStartEpoch) {
+    time_t sLocal = (time_t)(_autoSchedStartEpoch + _tzOffsetSec);
+    time_t eLocal = (time_t)(_autoSchedEndEpoch + _tzOffsetSec);
+    struct tm tmS, tmE;
+    gmtime_r(&sLocal, &tmS);
+    gmtime_r(&eLocal, &tmE);
+    _autoSchedDay = (int8_t)tmS.tm_wday;
+    _autoSchedHour = (uint8_t)tmS.tm_hour;
+    _autoSchedMin = (uint8_t)tmS.tm_min;
+    _autoSchedStopHour = (uint8_t)tmE.tm_hour;
+    _autoSchedStopMin = (uint8_t)tmE.tm_min;
+    float newHours = (float)(_autoSchedEndEpoch - _autoSchedStartEpoch) / 3600.0f;
+    if (newHours < MIN_ON_HOURS) newHours = MIN_ON_HOURS;
+    if (newHours > MAX_ON_HOURS) newHours = MAX_ON_HOURS;
+    _relays[0].onHours = newHours;
+    _relays[0].totalOnSec = (uint32_t)(_autoSchedEndEpoch - _autoSchedStartEpoch);
+  } else if (stopHour < 24 && stopMin < 60) {
     _autoSchedStopHour = stopHour;
     _autoSchedStopMin = stopMin;
     int startMins = (int)_autoSchedHour * 60 + (int)_autoSchedMin;
@@ -590,9 +624,16 @@ void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8
   }
   _telemetryDirty = true;
   if (_autoSchedEnabled) {
-    const char* dayLbl = (_autoSchedDay >= 0 && _autoSchedDay < 7) ? WEEKDAY_NAMES[_autoSchedDay] : "Daily";
-    snprintf(_scheduleNote, sizeof(_scheduleNote), "Scheduled: %s %02u:%02u -> %02u:%02u (%.1fh)",
-      dayLbl, _autoSchedHour, _autoSchedMin, _autoSchedStopHour, _autoSchedStopMin, _relays[0].onHours);
+    if (_autoSchedStartEpoch > 0 && _autoSchedEndEpoch > _autoSchedStartEpoch) {
+      char bS[20], bE[20];
+      formatLocalDateTime(_autoSchedStartEpoch, _tzOffsetSec, bS, sizeof(bS));
+      formatLocalDateTime(_autoSchedEndEpoch, _tzOffsetSec, bE, sizeof(bE));
+      snprintf(_scheduleNote, sizeof(_scheduleNote), "Date Sched: %s -> %s", bS, bE);
+    } else {
+      const char* dayLbl = (_autoSchedDay >= 0 && _autoSchedDay < 7) ? WEEKDAY_NAMES[_autoSchedDay] : "Daily";
+      snprintf(_scheduleNote, sizeof(_scheduleNote), "Scheduled: %s %02u:%02u -> %02u:%02u (%.1fh)",
+        dayLbl, _autoSchedHour, _autoSchedMin, _autoSchedStopHour, _autoSchedStopMin, _relays[0].onHours);
+    }
     addSystemLog("SCHED_SET", _scheduleNote);
   } else {
     snprintf(_scheduleNote, sizeof(_scheduleNote), "Ready (Schedule Paused)");
@@ -600,11 +641,32 @@ void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8
   markPersistPending();
 }
 
+uint32_t StateManager::getWeeklyQuotaSec() const {
+  uint32_t weeklyQuota = (uint32_t)(DEFAULT_ON_HOURS * 3600.0f);
+  if (_relays[0].onHours > 0.1f && _relays[0].onHours >= DEFAULT_ON_HOURS) {
+    weeklyQuota = (uint32_t)(_relays[0].onHours * 3600.0f);
+  }
+  return (weeklyQuota > 0) ? weeklyQuota : 25200UL;
+}
+
+uint32_t StateManager::getWeeklyOverUsageSec() const {
+  uint32_t q = getWeeklyQuotaSec();
+  return (_sundayChargedSec > q) ? (_sundayChargedSec - q) : 0UL;
+}
+
 uint32_t StateManager::getPendingSundaySec() const {
-  uint32_t weeklyQuota = (uint32_t)(_relays[0].onHours * 3600.0f);
-  if (weeklyQuota == 0) weeklyQuota = (uint32_t)(DEFAULT_ON_HOURS * 3600.0f);
+  uint32_t weeklyQuota = getWeeklyQuotaSec();
   if (_sundayChargedSec >= weeklyQuota) return 0;
   return weeklyQuota - _sundayChargedSec;
+}
+
+void StateManager::recordAuthorActivity(const char* author, bool isTrigger) {
+  if (!_timeSynced || _currentEpoch < 1700000000UL) return;
+  char ymd[12];
+  formatLocalYmd(_currentEpoch, _tzOffsetSec, ymd, sizeof(ymd));
+  if (ymd[0] == '2') {
+    storageDB.recordDailyAccess(ymd, (author && strlen(author) > 0) ? author : "System", isTrigger, 0, isWeeklyOverUsage());
+  }
 }
 
 void StateManager::safeRestart(const char* source) {
@@ -800,75 +862,30 @@ void StateManager::recalculateScheduleOnTimeSync(bool hadStoredSchedule, uint32_
   }
 
   if (_relays[0].mode == MODE_LOCKOUT) {
-    uint32_t comingSunday = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, false);
-    if (hadStoredSchedule && storedTargetEnd > 1700000000UL) {
-      bool validForRule = !_sundayScheduleEnabled ||
-        (isValidSundayMidnightEpoch(storedTargetEnd, _tzOffsetSec) &&
-         (storedTargetEnd <= _currentEpoch + (7UL * 86400UL)));
-
-      if (_currentEpoch >= storedTargetEnd && validForRule) {
-        // Req 2: Timer succeeded to user target time -> Allow switch ON/OFF!
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "Target Sunday reached during power off -> Switch UNLOCKED!");
-        addSystemLog("SCHED_OK", _scheduleNote);
-        transitionRelayTo(0, MODE_IDLE);
-        return;
-      } else if (_currentEpoch < storedTargetEnd && validForRule) {
-        uint32_t rem = storedTargetEnd - _currentEpoch;
-        _targetEndEpoch = storedTargetEnd;
-        _relays[0].lockoutRemainingSec = rem;
-        uint32_t totalTarget = _sundayScheduleEnabled ? (7UL * 86400UL) : _relays[0].totalLockoutSec;
-        if (totalTarget < rem) totalTarget = rem;
-        _relays[0].totalLockoutSec = totalTarget;
-        uint32_t elapsedDays = _sundayScheduleEnabled ? (uint32_t)wday : ((totalTarget > rem) ? ((totalTarget - rem) / 86400UL) : 0);
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s synced: Subtracted %ud -> %ud %uh left to Sunday",
-          WEEKDAY_NAMES[wday], elapsedDays, rem / 86400UL, (rem % 86400UL) / 3600UL);
-        addSystemLog("SCHED", _scheduleNote);
-        return;
-      } else if (_sundayScheduleEnabled && !isValidSundayMidnightEpoch(storedTargetEnd, _tzOffsetSec)) {
-        addSystemLog("SCHED_FIX", "Replaced stale non-Sunday lockout deadline with real Sunday schedule");
-      }
-    }
-
-    // Req 3: Fixed schedule from Sunday to Sunday! If power on e.g. Wednesday/Friday, subtract elapsed days from Sunday!
+    // Req 6: Weekly 7h quota is no longer restricted to Sunday only; users can access remaining/over-usage hours any day!
     if (_sundayScheduleEnabled) {
-      if (wday == 0) {
-        // Powered on Sunday with no prior valid future Sunday cycle -> Sunday window open!
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "Sunday schedule active today -> Switch UNLOCKED!");
-        addSystemLog("SCHED_OK", _scheduleNote);
-        transitionRelayTo(0, MODE_IDLE);
+      uint32_t remQuota = getPendingSundaySec();
+      if (remQuota > 0) {
+        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s Ready: %.1fh of %.1fh weekly quota left",
+          WEEKDAY_NAMES[wday], remQuota / 3600.0f, getWeeklyQuotaSec() / 3600.0f);
       } else {
-        uint32_t rem = (comingSunday > _currentEpoch) ? (comingSunday - _currentEpoch) : 0;
-        _targetEndEpoch = comingSunday;
-        _relays[0].totalLockoutSec = 7UL * 86400UL;
-        _relays[0].lockoutRemainingSec = rem;
-        int subtractedDays = wday; // Mon=1, Tue=2, Wed=3, Thu=4, Fri=5, Sat=6 days subtracted from Sunday-Sunday window
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s power-on: Subtracted %dd -> %ud %uh until Sunday",
-          WEEKDAY_NAMES[wday], subtractedDays, rem / 86400UL, (rem % 86400UL) / 3600UL);
-        addSystemLog("SCHED_CALC", _scheduleNote);
+        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s Ready (7h quota reached — Over-usage allowed)", WEEKDAY_NAMES[wday]);
       }
+      addSystemLog("SCHED_FLEX", _scheduleNote);
+      transitionRelayTo(0, MODE_IDLE);
+      return;
     } else {
       _targetEndEpoch = _currentEpoch + _relays[0].lockoutRemainingSec;
     }
   } else {
-    #if ENABLE_LOCKDOWN_COOLDOWN
-    if (_sundayScheduleEnabled && wday != 0 && (!hadStoredSchedule || storedTargetEnd == 0)) {
-      uint32_t nextSun = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, false);
-      uint32_t rem = (nextSun > _currentEpoch) ? (nextSun - _currentEpoch) : 0;
-      if (rem > 0) {
-        _relays[0].mode = MODE_LOCKOUT;
-        applyRelayHardware(0, false);
-        _targetEndEpoch = nextSun;
-        _relays[0].totalLockoutSec = 7UL * 86400UL;
-        _relays[0].lockoutRemainingSec = rem;
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s wait: %ud %uh until Sunday 7h window",
-          WEEKDAY_NAMES[wday], rem / 86400UL, (rem % 86400UL) / 3600UL);
-        addSystemLog("SCHED_CALC", _scheduleNote);
-        return;
-      }
+    uint32_t remQuota = getPendingSundaySec();
+    if (isWeeklyOverUsage()) {
+      snprintf(_scheduleNote, sizeof(_scheduleNote), "OVER USAGE (+%.2fh beyond %.1fh) — Ready",
+        getWeeklyOverUsageSec() / 3600.0f, getWeeklyQuotaSec() / 3600.0f);
+    } else {
+      snprintf(_scheduleNote, sizeof(_scheduleNote), "Ready (%s) — %.1fh weekly left",
+        WEEKDAY_NAMES[wday], remQuota / 3600.0f);
     }
-    #endif
-    snprintf(_scheduleNote, sizeof(_scheduleNote), "Ready (%s %s) - Touch D2 or Press Start",
-      WEEKDAY_NAMES[wday], getCurrentDateStr().c_str());
   }
 }
 
@@ -986,22 +1003,9 @@ bool StateManager::clearExtraTime(const char* adminBy, bool stopActiveRelay) {
 }
 
 bool StateManager::shouldReturnIdleOnManualStop(int index) const {
-  if (index < 0 || index >= _relayCount) return true;
-  // Natural 0s timer completion always proceeds to Lockout/Cooldown (if enabled)
-  if (_relays[index].onRemainingSec == 0) return false;
-  // Extra channels don't carry the primary Sunday weekly lockout
-  if (index != 0) return true;
-  if (!ENABLE_LOCKDOWN_COOLDOWN || !_sundayScheduleEnabled || !_timeSynced) return true;
-  if (_sundayPendingExt && getPendingSundaySec() > 60UL) return true;
-
-  time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
-  struct tm tmVal;
-  gmtime_r(&localT, &tmVal);
-  // While still on Sunday with unused 7h quota left, manual Stop pauses to READY (IDLE) so user can restart!
-  if (tmVal.tm_wday == 0 && getPendingSundaySec() > 60UL) {
-    return true;
-  }
-  return false;
+  (void)index;
+  // Flexible weekly 7h quota + Over-Usage model (Req 5 & 6): stopping cleanly returns to IDLE on ANY day so user can resume/access remaining or over-usage hours anytime.
+  return true;
 }
 
 bool StateManager::triggerVirtualTouch(const char* source) {
@@ -1222,40 +1226,65 @@ void StateManager::tickOneSecond() {
   // Record runtime analytics & store cumulative ESP8266 energy consumption in Watt-hours (Wh)
   if (_relayCount > 0) {
     storageDB.recordStateSecond(_relays[0].relayActive);
-    float espMaTick = 78.0f + ((float)WiFi.softAPgetStationNum() * 14.0f) +
-      (WiFi.status() == WL_CONNECTED ? 64.0f : 0.0f) +
-      (_relays[0].relayActive ? 46.0f : 0.0f) + (_sirenActive ? 28.0f : 0.0f);
+    float staMa = (WiFi.status() == WL_CONNECTED) ? ((WIFI_TX_POWER_DBM <= 4.0f) ? 24.0f : 64.0f) : 0.0f;
+    float espMaTick = 68.0f + ((float)WiFi.softAPgetStationNum() * 12.0f) + staMa +
+      (_relays[0].relayActive ? 44.0f : 0.0f) + (_sirenActive ? 28.0f : 0.0f);
     storageDB.recordEspWattSecond(3.30f * (espMaTick / 1000.0f));
   }
 
-  // Automatic Daily/Weekly Timer Start & Stop Schedule check
+  // Automatic Schedule: Full Date+Time window OR Daily/Weekly HH:MM -> HH:MM fallback
   if (_autoSchedEnabled && _timeSynced && _relayCount > 0) {
-    time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
-    struct tm tmVal;
-    gmtime_r(&localT, &tmVal);
-    uint32_t minKey = (uint32_t)(_currentEpoch / 60UL);
-    if (_relays[0].mode == MODE_IDLE || _relays[0].mode == MODE_LOCKOUT) {
-      if (tmVal.tm_hour == _autoSchedHour && tmVal.tm_min == _autoSchedMin &&
-          (_autoSchedDay == -1 || tmVal.tm_wday == _autoSchedDay) &&
-          minKey != _lastAutoTrigMinute) {
-        _lastAutoTrigMinute = minKey;
-        addSystemLog("SCHED_RUN", "Scheduled START time hit -> Energizing Relay 1");
-        if (_relays[0].mode == MODE_LOCKOUT) {
-          resetRelayLockout(1, "SCHEDULE");
+    if (_autoSchedStartEpoch > 1700000000UL && _autoSchedEndEpoch > _autoSchedStartEpoch) {
+      if (_relays[0].mode != MODE_RELAY_ON && _currentEpoch >= _autoSchedStartEpoch && _currentEpoch < _autoSchedEndEpoch) {
+        uint32_t remSec = _autoSchedEndEpoch - _currentEpoch;
+        addSystemLog("SCHED_RUN", "Date+Time schedule START hit -> Energizing Relay 1");
+        if (_relays[0].mode == MODE_LOCKOUT) resetRelayLockout(1, "DATE_SCHEDULE");
+        _relays[0].mode = MODE_IDLE;
+        if (triggerRelay(1, "AUTO_SCHED")) {
+          _relays[0].totalOnSec = (_autoSchedEndEpoch - _autoSchedStartEpoch);
+          _relays[0].onRemainingSec = remSec;
+          _targetEndEpoch = _autoSchedEndEpoch;
         }
-        triggerRelay(1, "SCHEDULE");
+      } else if (_relays[0].mode == MODE_RELAY_ON && _currentEpoch >= _autoSchedEndEpoch) {
+        addSystemLog("SCHED_STOP", "Date+Time schedule END reached -> Stopping Relay 1");
+        _autoSchedEnabled = false;
+        _autoSchedStartEpoch = 0;
+        _autoSchedEndEpoch = 0;
+        cancelRelay(1, "SCHEDULE_END");
+      } else if (_currentEpoch >= _autoSchedEndEpoch) {
+        _autoSchedEnabled = false;
+        _autoSchedStartEpoch = 0;
+        _autoSchedEndEpoch = 0;
+        markPersistPending();
       }
-    } else if (_relays[0].mode == MODE_RELAY_ON) {
-      if (tmVal.tm_hour == _autoSchedStopHour && tmVal.tm_min == _autoSchedStopMin &&
-          minKey != _lastAutoStopMinute) {
-        _lastAutoStopMinute = minKey;
-        addSystemLog("SCHED_STOP", "Scheduled STOP time hit -> Stopping Relay 1");
-        cancelRelay(1, "SCHEDULE_STOP");
+    } else {
+      time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
+      struct tm tmVal;
+      gmtime_r(&localT, &tmVal);
+      uint32_t minKey = (uint32_t)(_currentEpoch / 60UL);
+      if (_relays[0].mode == MODE_IDLE || _relays[0].mode == MODE_LOCKOUT) {
+        if (tmVal.tm_hour == _autoSchedHour && tmVal.tm_min == _autoSchedMin &&
+            (_autoSchedDay == -1 || tmVal.tm_wday == _autoSchedDay) &&
+            minKey != _lastAutoTrigMinute) {
+          _lastAutoTrigMinute = minKey;
+          addSystemLog("SCHED_RUN", "Scheduled START time hit -> Energizing Relay 1");
+          if (_relays[0].mode == MODE_LOCKOUT) {
+            resetRelayLockout(1, "SCHEDULE");
+          }
+          triggerRelay(1, "AUTO_SCHED");
+        }
+      } else if (_relays[0].mode == MODE_RELAY_ON) {
+        if (tmVal.tm_hour == _autoSchedStopHour && tmVal.tm_min == _autoSchedStopMin &&
+            minKey != _lastAutoStopMinute) {
+          _lastAutoStopMinute = minKey;
+          addSystemLog("SCHED_STOP", "Scheduled STOP time hit -> Stopping Relay 1");
+          cancelRelay(1, "SCHEDULE_STOP");
+        }
       }
     }
   }
 
-  // Sunday late-night extension & weekly 7h quota tracking (Req 11: e.g. 11 PM Sunday -> Cyan extension into Monday)
+  // Weekly 7h quota (usable any day Sun-Sat) + Over-Usage counter + Daily Calendar runtime
   if (_timeSynced && _relayCount > 0) {
     time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
     struct tm tmVal;
@@ -1269,16 +1298,20 @@ void StateManager::tickOneSecond() {
     }
     if (_relays[0].mode == MODE_RELAY_ON && _relays[0].relayActive) {
       _sundayChargedSec++;
-      // If active charging started on Sunday and rolled past Sunday 23:59 into Monday while 7h weekly quota is completing:
-      if (tmVal.tm_wday == 1 && _relays[0].onRemainingSec > 0 && !_sundayPendingExt) {
+      bool overNow = (_sundayChargedSec > getWeeklyQuotaSec());
+      if (overNow && !_sundayPendingExt) {
         _sundayPendingExt = true;
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "Sunday Quota Continuing (%uh %um left)",
-          _relays[0].onRemainingSec / 3600UL, (_relays[0].onRemainingSec % 3600UL) / 60UL);
-        addSystemLog("SUN_EXT", "Sunday late night charge crossed midnight -> Cyan Extension active");
+        addSystemLog("OVER_USAGE", "Weekly 7.0h quota exceeded -> Over-Usage Red Alert active");
         _telemetryDirty = true;
       }
-    } else if (_relays[0].mode != MODE_RELAY_ON && _sundayPendingExt && _relays[0].onRemainingSec == 0) {
-      _sundayPendingExt = false;
+      char ymdBuf[12];
+      formatLocalYmd(_currentEpoch, _tzOffsetSec, ymdBuf, sizeof(ymdBuf));
+      if (ymdBuf[0] == '2') {
+        storageDB.recordDailyAccess(ymdBuf, nullptr, false, 1, overNow);
+      }
+      if ((_uptimeSeconds % 60) == 0) {
+        storageDB.saveCalendar();
+      }
     }
   }
 
@@ -1296,12 +1329,11 @@ void StateManager::tickOneSecond() {
         }
       }
       if (_relays[i].onRemainingSec == 0) {
-        Serial.printf("[TIMER] Relay %d (%s) active duty expired! Transitioning to Lockout/Off.\n", 
+        Serial.printf("[TIMER] Relay %d (%s) active duty expired! Transitioning to IDLE (Ready).\n", 
           _relays[i].id, _relays[i].name);
-        if (i == 0) _sundayPendingExt = false;
-        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished (0s left) -> Cooldown" : "7h Charge ON expired -> Cooldown countdown");
-        transitionRelayTo(i, MODE_LOCKOUT);
-        // Immediately broadcast cleared extra-time telemetry to MQTT Cloud if connected
+        storageDB.saveCalendar();
+        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished -> Ready" : "Charge cycle finished -> Ready (Any-day access)");
+        transitionRelayTo(i, MODE_IDLE);
         if (cloudClient.isConnected()) {
           cloudClient.publishTelemetryNow();
         }
@@ -1391,14 +1423,18 @@ bool StateManager::triggerRelay(uint8_t relayId, const char* source, const char*
       }
       Serial.printf("[CMD] Relay %d triggered by %s\n", relayId, source);
       transitionRelayTo(i, MODE_RELAY_ON);
-      // If resuming after a Sunday mid-cycle manual Stop, honor remaining weekly quota if >= 2 min already charged
+      recordAuthorActivity(source, true);
+      // Honor remaining weekly quota on restart unless user already reached 7h (Over-Usage runs requested cycle cleanly)
       if (i == 0 && _sundayScheduleEnabled && _timeSynced && _sundayChargedSec >= 120UL) {
         uint32_t remQuota = getPendingSundaySec();
-        if (remQuota >= 60UL && remQuota < _relays[0].onRemainingSec) {
+        if (remQuota >= 300UL && remQuota < _relays[0].onRemainingSec) {
           _relays[0].onRemainingSec = remQuota;
           _targetEndEpoch = _currentEpoch + remQuota;
-          snprintf(_scheduleNote, sizeof(_scheduleNote), "Resumed Sunday quota (%uh %um left)",
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Resumed weekly quota (%uh %um left)",
             remQuota / 3600UL, (remQuota % 3600UL) / 60UL);
+        } else if (isWeeklyOverUsage()) {
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "OVER USAGE Active (+%.2fh beyond %.1fh)",
+            getWeeklyOverUsageSec() / 3600.0f, getWeeklyQuotaSec() / 3600.0f);
         }
       }
       return true;
@@ -1687,6 +1723,8 @@ void StateManager::persistAllRelays() {
   sched.autoSchedMin = _autoSchedMin;
   sched.autoSchedStopHour = _autoSchedStopHour;
   sched.autoSchedStopMin = _autoSchedStopMin;
+  sched.autoSchedStartEpoch = _autoSchedStartEpoch;
+  sched.autoSchedEndEpoch = _autoSchedEndEpoch;
   sched.sundayChargedSec = _sundayChargedSec;
   sched.sundayWindowEpoch = _sundayWindowEpoch;
   sched.valid = (_timeSynced && _currentEpoch > 1700000000UL);
@@ -1773,14 +1811,15 @@ StateManager::LivePowerSnapshot StateManager::getLivePowerSnapshot() const {
   snap.sessionWh = snap.wattsW * snap.activeElapsedHrs;
   snap.sessionKwh = snap.sessionWh / 1000.0f;
 
-  // Live RTOS ESP8266 Board Supply Volts, Milliamps & Watts (derived from live HW activity)
+  // Live RTOS ESP8266 Board Supply Volts, Milliamps & Watts (derived from live HW activity & 2 dBm TX power)
   int rssi = WiFi.RSSI();
   uint8_t apClients = WiFi.softAPgetStationNum();
   uint32_t heapUsedDelta = (ESP.getFreeHeap() < 40000UL) ? (40000UL - ESP.getFreeHeap()) : 0UL;
-  float rssiTxBoost = (rssi < -65 && rssi > -110) ? ((float)(-65 - rssi) * 0.35f) : 0.0f;
-  float espMa = 78.0f + ((float)apClients * 14.0f) + ((float)heapUsedDelta / 1200.0f);
-  if (WiFi.status() == WL_CONNECTED) espMa += 64.0f + rssiTxBoost;
-  if (_relays[0].relayActive) espMa += 46.0f;
+  float txScale = (WIFI_TX_POWER_DBM <= 4.0f) ? 0.42f : 1.0f;
+  float rssiTxBoost = (rssi < -65 && rssi > -110) ? ((float)(-65 - rssi) * 0.20f * txScale) : 0.0f;
+  float espMa = 68.0f + ((float)apClients * 12.0f) + ((float)heapUsedDelta / 1200.0f);
+  if (WiFi.status() == WL_CONNECTED) espMa += (58.0f * txScale) + rssiTxBoost;
+  if (_relays[0].relayActive) espMa += 44.0f;
   if (_sirenActive) espMa += 28.0f;
 
   snap.espMilliAmps = espMa;
@@ -1793,7 +1832,7 @@ StateManager::LivePowerSnapshot StateManager::getLivePowerSnapshot() const {
 }
 
 String StateManager::getStatusJson(const char* currentUsername, const char* userRole, bool includeLogs) {
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(4096);
 
   // Primary Channel 1 telemetry for legacy UI & cloud compatibility
   doc["mode"] = getRelayModeString(1);
@@ -1881,8 +1920,22 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   schedObj["minute"] = _autoSchedMin;
   schedObj["stopHour"] = _autoSchedStopHour;
   schedObj["stopMin"] = _autoSchedStopMin;
-  doc["sundayPendingExt"] = _sundayPendingExt;
+  schedObj["startEpoch"] = _autoSchedStartEpoch;
+  schedObj["endEpoch"] = _autoSchedEndEpoch;
+  doc["sundayPendingExt"] = isWeeklyOverUsage() || _sundayPendingExt;
   doc["pendingSundaySec"] = getPendingSundaySec();
+  JsonObject wq = doc.createNestedObject("weeklyQuota");
+  uint32_t wqSec = getWeeklyQuotaSec();
+  uint32_t wOverSec = getWeeklyOverUsageSec();
+  wq["usedSec"] = _sundayChargedSec;
+  wq["quotaSec"] = wqSec;
+  wq["remainingSec"] = getPendingSundaySec();
+  wq["overUsageSec"] = wOverSec;
+  wq["overUsage"] = isWeeklyOverUsage();
+  wq["usedHours"] = serialized(String((float)_sundayChargedSec / 3600.0f, 2));
+  wq["quotaHours"] = serialized(String((float)wqSec / 3600.0f, 1));
+  wq["overHours"] = serialized(String((float)wOverSec / 3600.0f, 2));
+  doc["wifiTxPowerDbm"] = WIFI_TX_POWER_DBM;
   if (_timeSynced && _targetEndEpoch > 1700000000UL) {
     char targetBuf[28];
     formatLocalDateTime(_targetEndEpoch, _tzOffsetSec, targetBuf, sizeof(targetBuf));
@@ -2042,8 +2095,25 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
     }
   }
 
+  // Recent 10 Calendar entries (Day, Hours Run, Over-Usage, Cycles, Authors) for Cloud & Local sync
+  JsonArray calArr = doc.createNestedArray("calendar");
+  int calCount = storageDB.getCalendarCount();
+  int calStart = (calCount > 10) ? (calCount - 10) : 0;
+  for (int i = calStart; i < calCount; i++) {
+    const DailyCalendarEntry* ce = storageDB.getCalendarEntry(i);
+    if (ce) {
+      JsonObject cObj = calArr.createNestedObject();
+      cObj["d"] = ce->dateStr;
+      cObj["s"] = ce->runSeconds;
+      cObj["c"] = ce->cycles;
+      cObj["o"] = ce->overSec;
+      cObj["la"] = ce->lastAuthor;
+      cObj["a"] = ce->authors;
+    }
+  }
+
   String output;
-  output.reserve(2100);
+  output.reserve(2800);
   serializeJson(doc, output);
   return output;
 }

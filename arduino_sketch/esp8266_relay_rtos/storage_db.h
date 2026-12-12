@@ -56,6 +56,16 @@ struct ExtraTimeLogEntry {
   char monthYear[20];
 };
 
+#define MAX_CALENDAR_DAYS 31
+struct DailyCalendarEntry {
+  char dateStr[12];    // "YYYY-MM-DD"
+  uint32_t runSeconds; // Total energized seconds on this date
+  uint16_t cycles;     // Relay cycles started on this date
+  uint32_t overSec;    // Over-usage seconds logged beyond 7h weekly quota
+  char lastAuthor[20]; // Latest operator username
+  char authors[48];    // Distinct comma-separated authors who accessed/triggered
+};
+
 struct ScheduleTimeStore {
   uint32_t lastKnownEpoch;
   int32_t tzOffsetSec;
@@ -73,7 +83,9 @@ struct ScheduleTimeStore {
   uint8_t autoSchedMin;          // Start minute 0..59
   uint8_t autoSchedStopHour;     // Stop hour 0..23
   uint8_t autoSchedStopMin;      // Stop minute 0..59
-  uint32_t sundayChargedSec;     // Accumulated Sunday charging seconds (7h allowance tracking)
+  uint32_t autoSchedStartEpoch;  // Full Date+Time schedule start Unix epoch (0 = daily HH:MM fallback)
+  uint32_t autoSchedEndEpoch;    // Full Date+Time schedule stop Unix epoch
+  uint32_t sundayChargedSec;     // Accumulated weekly charging seconds (7h allowance + over-usage)
   uint32_t sundayWindowEpoch;    // Sunday 00:00 week identifier epoch
   bool valid;
 };
@@ -92,6 +104,8 @@ struct ProtectedNvBackup {
   uint8_t autoSchedMin;
   uint8_t autoSchedStopHour;
   uint8_t autoSchedStopMin;
+  uint32_t autoSchedStartEpoch;
+  uint32_t autoSchedEndEpoch;
   uint32_t totalOnSeconds;
   uint32_t totalOffSeconds;
   uint32_t totalCyclesCount;
@@ -161,6 +175,17 @@ public:
   bool loadScheduleTime(ScheduleTimeStore& store);
   bool saveScheduleTime(const ScheduleTimeStore& store);
 
+  // Daily Activity Calendar Storage (Day, Hours Run, Over-Usage, Authors)
+  bool loadCalendar();
+  bool saveCalendar();
+  void recordDailyAccess(const char* dateYmd, const char* author, bool isTrigger, uint32_t addRunSec = 0, bool isOverUsage = false);
+  int getCalendarCount() const { return _calendarCount; }
+  const DailyCalendarEntry* getCalendarEntry(int idx) const {
+    if (idx >= 0 && idx < _calendarCount) return &_calendarDays[idx];
+    return nullptr;
+  }
+  String getCalendarJson();
+
   // Dedicated EEPROM Sector Backup (isolated from Sketch & LittleFS during firmware/OTA updates)
   bool saveNvBackup(const ProtectedNvBackup& backup);
   bool loadNvBackup(ProtectedNvBackup& backup);
@@ -210,6 +235,8 @@ private:
   OneTimeAccessRequest _oneTimeReq;
   ExtraTimeLogEntry _extraLogs[MAX_EXTRA_TIME_LOGS];
   int _extraLogCount;
+  DailyCalendarEntry _calendarDays[MAX_CALENDAR_DAYS];
+  int _calendarCount;
   OtpEntry _otps[MAX_USERS];
 
   void seedPredefinedUsers();
