@@ -4,7 +4,7 @@ module.exports = async (req, res) => {
   res.status(200).json({
     ok: true,
     service: 'AetherVolt CyberRelay RTOS Showcase',
-    version: '3.2.5',
+    version: '4.0.0-LTS',
     device: 'AetherVolt-Core-8266',
     timestamp: Math.floor(Date.now() / 1000)
   });

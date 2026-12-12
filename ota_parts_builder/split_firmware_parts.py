@@ -18,7 +18,7 @@ import urllib.request
 
 DEFAULT_GITHUB_BIN_URL = (
     "https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/"
-    "releases/download/v3.2.0/CyberRelay-OTA-v3.2.0.bin"
+    "releases/download/v4.0.0/CyberRelay-OTA-v4.0.0-LTS.bin"
 )
 
 
@@ -74,11 +74,11 @@ def split_firmware(bin_bytes: bytes, num_parts: int, version: str, out_dirs: lis
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Split ESP8266 firmware .bin into 12-24 verified OTA parts.")
-    parser.add_argument("--input", default="CyberRelay-OTA-v3.2.0.bin", help="Local compiled .bin path")
+    parser.add_argument("--input", default="CyberRelay-OTA-v4.0.0-LTS.bin", help="Local compiled .bin path")
     parser.add_argument("--github", action="store_true", help="Download firmware .bin directly from GitHub Release")
     parser.add_argument("--url", default=DEFAULT_GITHUB_BIN_URL, help="Remote .bin URL when --github is set")
     parser.add_argument("--parts", type=int, default=16, help="Number of parts (12 to 24, default: 16)")
-    parser.add_argument("--version", default="3.2.5", help="Firmware version label in manifest.json")
+    parser.add_argument("--version", default="4.0.0-LTS", help="Firmware version label in manifest.json")
     args = parser.parse_args()
 
     repo_root = pathlib.Path(__file__).resolve().parent.parent

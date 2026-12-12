@@ -1,4 +1,4 @@
-const DEFAULT_IPA_URL = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-RTOS.ipa';
+const DEFAULT_IPA_URL = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.ipa';
 
 function escapeXml(str) {
   return String(str || '')
@@ -52,7 +52,7 @@ module.exports = async (req, res) => {
         <key>bundle-identifier</key>
         <string>com.cyberrelay.app</string>
         <key>bundle-version</key>
-        <string>3.2.5</string>
+        <string>4.0.0</string>
         <key>kind</key>
         <string>software</string>
         <key>title</key>

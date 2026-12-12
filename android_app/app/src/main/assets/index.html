@@ -848,7 +848,33 @@
               <div class="qp-pill"><span>LOAD WATTS</span><strong id="qpWatts">0.0 W</strong></div>
               <div class="qp-pill"><span>ESP BOARD</span><strong id="qpEspWatts">0.34 W</strong></div>
               <div class="qp-pill"><span>ESP TOTAL</span><strong id="qpEspTotalWh">0.000 Wh</strong></div>
-              <div class="qp-pill"><span>WIFI TX</span><strong id="qpTxDbm">2 dBm</strong></div>
+              <div class="qp-pill"><span>WIFI AREA</span><strong id="qpTxDbm">Lvl 2 • 2 dBm</strong></div>
+            </div>
+
+            <!-- CUSTOM WI-FI AREA RANGE (1 = Micro Room .. 10 = Whole House) -->
+            <div id="wifiRangeControlCard" class="wifi-range-box">
+              <div class="wifi-range-head">
+                <span>📡 Wi-Fi Area Range (1 = Very Small Area → 10 = Max)</span>
+                <strong id="wifiRangeControlBadge" class="quota-badge">Lvl 2/10 • 2.0 dBm (Small Room)</strong>
+              </div>
+              <div class="slider-wrapper">
+                <input type="range" id="wifiRangeSlider" min="1" max="10" step="1" value="2"
+                  oninput="App.onWifiRangePreview(this.value)" onchange="App.applyWifiRange(this.value)">
+                <div class="slider-ticks">
+                  <span>1 Micro (~1m)</span>
+                  <span class="highlight">2 Room</span>
+                  <span>5 Apartment</span>
+                  <span>8 Floor</span>
+                  <span>10 Max</span>
+                </div>
+              </div>
+              <div class="wifi-range-chips" id="wifiRangeChips">
+                <button type="button" class="wifi-chip-btn" data-lvl="1" onclick="App.applyWifiRange(1)">1 Micro</button>
+                <button type="button" class="wifi-chip-btn active" data-lvl="2" onclick="App.applyWifiRange(2)">2 Room</button>
+                <button type="button" class="wifi-chip-btn" data-lvl="5" onclick="App.applyWifiRange(5)">5 Home</button>
+                <button type="button" class="wifi-chip-btn" data-lvl="8" onclick="App.applyWifiRange(8)">8 Floor</button>
+                <button type="button" class="wifi-chip-btn" data-lvl="10" onclick="App.applyWifiRange(10)">10 Max</button>
+              </div>
             </div>
 
             <!-- FULL DATE & TIME PRE-SCHEDULE CONTAINER (Start Date/Time -> End Date/Time, Req 3) -->
@@ -1361,12 +1387,12 @@
               </div>
 
               <div class="metric-box">
-                <span class="eyebrow">EXTRA TIME TOTAL</span>
+                <span class="eyebrow">EXTRA TIME USED</span>
                 <div class="metric-data">
-                  <span class="metric-num" id="anExtraTotalHours">0.0</span>
-                  <span class="metric-unit">hours</span>
+                  <span class="metric-num" id="anExtraTotalHours">0.00</span>
+                  <span class="metric-unit">hrs used</span>
                 </div>
-                <span class="metric-label">3–5h Battery Grants</span>
+                <span class="metric-label">Actual Consumed Extra Time Only</span>
               </div>
 
               <div class="metric-box">
@@ -1657,7 +1683,7 @@
                 <span class="eyebrow">HARDWARE &amp; RF TELEMETRY</span>
                 <h2>Device &amp; Diagnostics</h2>
               </div>
-              <span class="info-badge">RTOS v3.0</span>
+              <span class="info-badge">v4.0.0 LTS</span>
             </div>
 
             <div class="analytics-metrics-grid">
@@ -1757,7 +1783,7 @@
           <div class="grid-card glass-card" style="margin-top: 20px;">
             <div class="card-header">
               <div class="card-title-group">
-                <span class="eyebrow">WIRELESS FIRMWARE FLASHING (PORT 500 // LTS v3.2)</span>
+                <span class="eyebrow">WIRELESS FIRMWARE FLASHING (PORT 500 // v4.0.0 LTS)</span>
                 <h2>📡 Wireless OTA Firmware Update (.bin)</h2>
                 <p class="card-subtext">Flash new ESP8266 firmware wirelessly via HTTP Port 500 (<code>/api/ota</code>
                   or <code>ArduinoOTA</code> <code>CyberRelay-ESP8266:500</code>). Plays <strong>3 Crisp Beeps for
@@ -2830,7 +2856,7 @@
           <button type="button" class="glass-button btn-primary" style="flex:1;" onclick="App.openAltStoreSource()">⚡
             Open in AltStore / SideStore</button>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
-            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-RTOS.ipa"
+            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.ipa"
             target="_blank" rel="noopener">⬇️ Download .IPA</a>
         </div>
 
@@ -2848,7 +2874,7 @@
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
             href="/install.html" target="_blank" rel="noopener">🌐 Installer Page</a>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
-            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-RTOS.apk"
+            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.apk"
             target="_blank" rel="noopener">🤖 Download .APK</a>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
             href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management" target="_blank" rel="noopener">💻

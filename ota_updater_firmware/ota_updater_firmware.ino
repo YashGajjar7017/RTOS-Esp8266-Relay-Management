@@ -124,6 +124,7 @@ static void handleStatus(ESP8266WebServer& srv) {
   size_t rbSize = getRollbackSize();
   StaticJsonDocument<384> doc;
   doc["mode"] = "OTA_UPDATER";
+  doc["version"] = "4.0.0-LTS";
   doc["otaReady"] = true;
   doc["otaActive"] = g_otaActive;
   doc["freeSketchSpace"] = ESP.getFreeSketchSpace();
@@ -371,6 +372,7 @@ void setup() {
   g_fsReady = LittleFS.begin();
 
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setOutputPower(9.0f);
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
   WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
   WiFi.softAP(OTA_AP_SSID, OTA_AP_PASS);

@@ -14,11 +14,11 @@ module.exports = async (req, res) => {
   } catch (e) {
     return res.status(200).json({
       channel: 'LTS',
-      version: '3.2.0-LTS',
+      version: '4.0.0-LTS',
       lockedUntilNewLtsRelease: true,
       immutable: true,
-      file: 'CyberRelay-LTS-v3.2.0.bin',
-      downloadUrl: '/lts/CyberRelay-LTS-v3.2.0.bin'
+      file: 'CyberRelay-LTS-v4.0.0.bin',
+      downloadUrl: '/lts/CyberRelay-LTS-v4.0.0.bin'
     });
   }
 };

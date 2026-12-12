@@ -29,6 +29,7 @@ StorageDB::StorageDB() : _userCount(0), _fsMounted(false), _extraLogCount(0), _c
   _analytics.totalCyclesCount = 0;
   _analytics.extraTimeGrantsCount = 0;
   _analytics.extraTimeTotalMinutes = 0;
+  _analytics.extraTimeUsedSec = 0;
   _analytics.suspiciousTouchCount = 0;
   strncpy(_analytics.lastMonthYear, "November 2026", sizeof(_analytics.lastMonthYear) - 1);
   _analytics.lastMonthOnSeconds = 0;
@@ -74,7 +75,8 @@ bool StorageDB::begin() {
   loadExtraTimeLogs();
   loadCalendar();
 
-  // If LittleFS was freshly formatted/missing after firmware update, auto-restore from dedicated EEPROM (0x3FB000) partition!
+  // Restore from dedicated EEPROM (0x3FB000) partition ONLY when LittleFS files are missing/formatted,
+  // avoiding float rounding clobbering newer cycle counts in /analytics.json.
   ProtectedNvBackup bk;
   if (_fsMounted && loadNvBackup(bk)) {
     if (!LittleFS.exists("/settings.json")) {
@@ -82,16 +84,23 @@ bool StorageDB::begin() {
       restored.onHours = bk.onHours;
       restored.lockoutDays = bk.lockoutDays;
       restored.otaPort500Enabled = bk.otaPort500Enabled;
+      restored.wifiRangeLevel = (bk.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && bk.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
+        ? bk.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
       saveSettings(restored);
       Serial.println(F("[DB] Restored settings from protected EEPROM partition!"));
     }
-    if (!hasAnalytics || (_analytics.espTotalWh < bk.espTotalWh)) {
+    if (!hasAnalytics) {
       _analytics.totalOnSeconds = bk.totalOnSeconds;
       _analytics.totalOffSeconds = bk.totalOffSeconds;
       _analytics.totalCyclesCount = bk.totalCyclesCount;
       _analytics.espTotalWh = bk.espTotalWh;
+      _analytics.extraTimeUsedSec = bk.extraTimeUsedSec;
+      _analytics.extraTimeTotalMinutes = bk.extraTimeUsedSec / 60UL;
       saveAnalytics(_analytics);
       Serial.println(F("[DB] Restored analytics/Wh from protected EEPROM partition!"));
+    } else if (bk.totalCyclesCount > _analytics.totalCyclesCount && _analytics.totalCyclesCount == 0) {
+      _analytics.totalCyclesCount = bk.totalCyclesCount;
+      saveAnalytics(_analytics);
     }
     if (!LittleFS.exists("/schedule_time.json")) {
       ScheduleTimeStore st;
@@ -107,6 +116,7 @@ bool StorageDB::begin() {
       st.autoSchedEndEpoch = bk.autoSchedEndEpoch;
       st.sundayChargedSec = bk.sundayChargedSec;
       st.sundayWindowEpoch = bk.sundayWindowEpoch;
+      st.weeklyExtraUsedSec = bk.weeklyExtraUsedSec;
       st.targetEndEpoch = bk.targetEndEpoch;
       saveScheduleTime(st);
       Serial.println(F("[DB] Restored schedule & Sunday quota from protected EEPROM partition!"));
@@ -414,6 +424,11 @@ void StorageDB::recordEspWattSecond(float espWatts) {
   }
 }
 
+void StorageDB::recordExtraUsedSecond() {
+  _analytics.extraTimeUsedSec++;
+  _analytics.extraTimeTotalMinutes = (_analytics.extraTimeUsedSec + 30UL) / 60UL;
+}
+
 void StorageDB::recordCycleTriggered() {
   _analytics.totalCyclesCount++;
   saveAnalytics(_analytics);
@@ -445,6 +460,7 @@ bool StorageDB::checkMonthRollover(const char* currentMonthYear) {
   _analytics.totalCyclesCount = 0;
   _analytics.extraTimeGrantsCount = 0;
   _analytics.extraTimeTotalMinutes = 0;
+  _analytics.extraTimeUsedSec = 0;
   _analytics.suspiciousTouchCount = 0;
   saveAnalytics(_analytics);
   Serial.printf("[DB] Month rollover archived -> %s (extraGrants=%u)\n", _analytics.lastMonthYear, _analytics.lastMonthExtraCount);
@@ -469,7 +485,12 @@ bool StorageDB::loadAnalytics(MonthlyAnalytics& analytics) {
   analytics.totalOffSeconds = doc["offSeconds"] | 0;
   analytics.totalCyclesCount = doc["cycles"] | 0;
   analytics.extraTimeGrantsCount = doc["extraGrants"] | 0;
-  analytics.extraTimeTotalMinutes = doc["extraMins"] | 0;
+  analytics.extraTimeUsedSec = doc["extraUsedSec"] | 0;
+  if (analytics.extraTimeUsedSec > 0) {
+    analytics.extraTimeTotalMinutes = (analytics.extraTimeUsedSec + 30UL) / 60UL;
+  } else {
+    analytics.extraTimeTotalMinutes = 0;
+  }
   analytics.suspiciousTouchCount = doc["suspTouch"] | 0;
   analytics.lastMonthOnSeconds = doc["lastMonthOn"] | 0;
   analytics.lastMonthOffSeconds = doc["lastMonthOff"] | 0;
@@ -492,6 +513,7 @@ bool StorageDB::saveAnalytics(const MonthlyAnalytics& analytics) {
   doc["cycles"] = analytics.totalCyclesCount;
   doc["extraGrants"] = analytics.extraTimeGrantsCount;
   doc["extraMins"] = analytics.extraTimeTotalMinutes;
+  doc["extraUsedSec"] = analytics.extraTimeUsedSec;
   doc["suspTouch"] = analytics.suspiciousTouchCount;
   doc["lastMonthOn"] = analytics.lastMonthOnSeconds;
   doc["lastMonthOff"] = analytics.lastMonthOffSeconds;
@@ -516,8 +538,9 @@ String StorageDB::getAnalyticsJson() {
   doc["totalCyclesCount"] = _analytics.totalCyclesCount;
   doc["extraTimeGrantsCount"] = _analytics.extraTimeGrantsCount;
   doc["extraTimeTotalMinutes"] = _analytics.extraTimeTotalMinutes;
+  doc["extraTimeUsedSeconds"] = _analytics.extraTimeUsedSec;
   doc["suspiciousTouchCount"] = _analytics.suspiciousTouchCount;
-  doc["scheduleFollowed"] = (_analytics.extraTimeGrantsCount == 0);
+  doc["scheduleFollowed"] = (_analytics.extraTimeUsedSec == 0);
   doc["lastMonthYear"] = _analytics.lastMonthYear;
   doc["lastMonthExtraCount"] = _analytics.lastMonthExtraCount;
   doc["lastMonthExtraMinutes"] = _analytics.lastMonthExtraMinutes;
@@ -595,8 +618,8 @@ bool StorageDB::recordExtraTimeGrant(uint32_t epoch, const char* dateStr, uint16
   if (monthYear && strlen(monthYear) > 0) {
     checkMonthRollover(monthYear);
   }
+  // Only count grant event for audit log; extraTimeTotalMinutes/UsedSec counts ONLY runtime actually used!
   _analytics.extraTimeGrantsCount++;
-  _analytics.extraTimeTotalMinutes += durationMinutes;
   saveAnalytics(_analytics);
 
   if (_extraLogCount >= MAX_EXTRA_TIME_LOGS) {
@@ -642,6 +665,7 @@ bool StorageDB::loadScheduleTime(ScheduleTimeStore& store) {
   store.autoSchedEndEpoch = 0;
   store.sundayChargedSec = 0;
   store.sundayWindowEpoch = 0;
+  store.weeklyExtraUsedSec = 0;
   store.valid = false;
 
   if (!_fsMounted || !LittleFS.exists("/schedule_time.json")) {
@@ -676,6 +700,7 @@ bool StorageDB::loadScheduleTime(ScheduleTimeStore& store) {
   store.autoSchedEndEpoch = doc["autoSchedEndEp"] | 0;
   store.sundayChargedSec = doc["sunChgSec"] | 0;
   store.sundayWindowEpoch = doc["sunWinEp"] | 0;
+  store.weeklyExtraUsedSec = doc["weeklyExUsedSec"] | 0;
   store.valid = doc["valid"] | (store.lastKnownEpoch > 1700000000UL);
   return true;
 }
@@ -703,6 +728,7 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   doc["autoSchedEndEp"] = store.autoSchedEndEpoch;
   doc["sunChgSec"] = store.sundayChargedSec;
   doc["sunWinEp"] = store.sundayWindowEpoch;
+  doc["weeklyExUsedSec"] = store.weeklyExtraUsedSec;
   doc["valid"] = store.valid;
 
   File f = LittleFS.open("/schedule_time.json", "w");
@@ -719,6 +745,7 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.onHours = curS.onHours;
   bk.lockoutDays = curS.lockoutDays;
   bk.otaPort500Enabled = curS.otaPort500Enabled;
+  bk.wifiRangeLevel = curS.wifiRangeLevel;
   bk.sundayScheduleEnabled = store.sundayScheduleEnabled;
   bk.autoSchedEnabled = store.autoSchedEnabled;
   bk.autoSchedDay = store.autoSchedDay;
@@ -731,9 +758,11 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.totalOnSeconds = _analytics.totalOnSeconds;
   bk.totalOffSeconds = _analytics.totalOffSeconds;
   bk.totalCyclesCount = _analytics.totalCyclesCount;
-  bk.espTotalWh = _analytics.espTotalWh;
+  bk.espTotalWh = _analytics.espTotalWh + (_analytics.espWattSecAcc / 3600.0f);
   bk.sundayChargedSec = store.sundayChargedSec;
   bk.sundayWindowEpoch = store.sundayWindowEpoch;
+  bk.extraTimeUsedSec = _analytics.extraTimeUsedSec;
+  bk.weeklyExtraUsedSec = store.weeklyExtraUsedSec;
   bk.targetEndEpoch = store.targetEndEpoch;
   saveNvBackup(bk);
   return true;
@@ -1016,7 +1045,7 @@ bool StorageDB::loadSettings(SystemSettings& settings) {
   settings.onHours = DEFAULT_ON_HOURS;
   settings.lockoutDays = DEFAULT_LOCKOUT_DAYS;
   settings.otaPort500Enabled = OTA_PORT_500_DEFAULT;
-
+  settings.wifiRangeLevel = WIFI_RANGE_DEFAULT_LEVEL;
   if (!_fsMounted || !LittleFS.exists("/settings.json")) {
     return false;
   }
@@ -1032,11 +1061,14 @@ bool StorageDB::loadSettings(SystemSettings& settings) {
   settings.onHours = doc["onHours"] | DEFAULT_ON_HOURS;
   settings.lockoutDays = doc["lockoutDays"] | DEFAULT_LOCKOUT_DAYS;
   settings.otaPort500Enabled = doc.containsKey("otaPort500Enabled") ? (doc["otaPort500Enabled"] | OTA_PORT_500_DEFAULT) : OTA_PORT_500_DEFAULT;
+  settings.wifiRangeLevel = doc.containsKey("wifiRangeLevel") ? (uint8_t)(doc["wifiRangeLevel"] | WIFI_RANGE_DEFAULT_LEVEL) : WIFI_RANGE_DEFAULT_LEVEL;
 
   if (settings.onHours < MIN_ON_HOURS) settings.onHours = MIN_ON_HOURS;
   if (settings.onHours > MAX_ON_HOURS) settings.onHours = MAX_ON_HOURS;
   if (settings.lockoutDays < MIN_LOCKOUT_DAYS) settings.lockoutDays = MIN_LOCKOUT_DAYS;
   if (settings.lockoutDays > MAX_LOCKOUT_DAYS) settings.lockoutDays = MAX_LOCKOUT_DAYS;
+  if (settings.wifiRangeLevel < WIFI_RANGE_MIN_LEVEL) settings.wifiRangeLevel = WIFI_RANGE_MIN_LEVEL;
+  if (settings.wifiRangeLevel > WIFI_RANGE_MAX_LEVEL) settings.wifiRangeLevel = WIFI_RANGE_MAX_LEVEL;
 
   return true;
 }
@@ -1048,6 +1080,8 @@ bool StorageDB::saveSettings(const SystemSettings& settings) {
   doc["onHours"] = settings.onHours;
   doc["lockoutDays"] = settings.lockoutDays;
   doc["otaPort500Enabled"] = settings.otaPort500Enabled;
+  doc["wifiRangeLevel"] = (settings.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && settings.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
+    ? settings.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
 
   File f = LittleFS.open("/settings.json", "w");
   if (!f) return false;

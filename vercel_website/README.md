@@ -1,4 +1,4 @@
-# AetherVolt (`CyberRelay RTOS v3.2.5`) — Standalone Vercel Website
+# AetherVolt (`CyberRelay RTOS v4.0.0-LTS`) — Standalone Vercel Website
 
 This folder is a self-contained static + Vercel Serverless website designed with **Liquid CSS** and **Glassy Prism** surfaces to present the AetherVolt ESP8266 relay system and serve direct mobile downloads (`Android .apk` & `iPhone .ipa` + Safari Home Screen Web App).
 

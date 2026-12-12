@@ -190,7 +190,7 @@
 
     <!-- DOWNLOAD FOR ANDROID, IPHONE & ESP8266 -->
     <section id="downloads" class="section">
-      <span class="section-eyebrow">DIRECT INSTALL &amp; BINARY RELEASES (v3.2.0)</span>
+      <span class="section-eyebrow">DIRECT INSTALL &amp; BINARY RELEASES (v4.0.0 LTS)</span>
       <h2 class="section-title">Download for Android, iPhone &amp; ESP8266</h2>
       <p class="section-sub">Ready-to-install mobile binaries plus one-tap browser installation.</p>
 
@@ -204,7 +204,7 @@
             <li>• Auto Wi-Fi binding for ESP8266 SoftAP</li>
             <li>• Native Status Bar OTP Push Alerts</li>
           </ul>
-          <a class="btn-liquid" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-RTOS.apk">⬇️ Download CyberRelay-RTOS.apk</a>
+          <a class="btn-liquid" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.apk">⬇️ Download CyberRelay-RTOS.apk</a>
         </article>
 
         <!-- IPHONE IPA + DIRECT INSTALL CARD -->
@@ -218,7 +218,7 @@
           </ul>
           <button type="button" class="btn-liquid" onclick="installIosInstant()">📲 Direct Install on iPhone (1-Tap Web App)</button>
           <a class="btn-glass" id="btnHomeAltStore" href="#">⚡ Open in AltStore / SideStore</a>
-          <a class="btn-glass" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-RTOS.ipa">⬇️ Download CyberRelay-RTOS.ipa</a>
+          <a class="btn-glass" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.ipa">⬇️ Download CyberRelay-RTOS.ipa</a>
           <input class="dl-input" type="url" id="homeSignedIpaUrl" placeholder="Optional signed .ipa URL for Apple OTA (itms-services)">
           <button type="button" class="btn-glass" onclick="installHomeSignedOta()">🍎 Direct OTA Install (Signed Certificate)</button>
         </article>
@@ -232,14 +232,14 @@
             <li>• Wireless OTA on Port 500 (Admin toggleable)</li>
             <li>• 3 Beeps OK / 2 Long Beeps Fail buzzer tones</li>
           </ul>
-          <a class="btn-glass" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v3.2.0/CyberRelay-OTA-v3.2.0.bin">⬇️ Download Firmware OTA (.bin)</a>
+          <a class="btn-glass" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-OTA-v4.0.0-LTS.bin">⬇️ Download Firmware OTA (.bin)</a>
           <a class="btn-glass" href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/blob/main/arduino_sketch/esp8266_relay_rtos/esp8266_relay_rtos.ino" target="_blank" rel="noopener">📄 View esp8266_relay_rtos.ino</a>
         </article>
       </div>
     </section>
 
     <footer class="footer">
-      CyberRelay RTOS v3.2.0 &bull; Built by Yash Gajjar &bull; Hosted on Vercel &bull; Open Source MIT
+      CyberRelay RTOS v4.0.0-LTS &bull; Built by Yash Gajjar &bull; Hosted on Vercel &bull; Open Source MIT
     </footer>
   </main>
 
@@ -304,11 +304,11 @@
     fetch('/api/health').then(r => r.json()).then(d => {
       const badge = document.getElementById('vercelHealthBadge');
       if (badge && d && d.ok) {
-        badge.textContent = `Vercel Server ONLINE • v${d.version || '3.2.0'} (${d.storageBackend || 'ready'})`;
+        badge.textContent = `Vercel Server ONLINE • v${d.version || '4.0.0-LTS'} (${d.storageBackend || 'ready'})`;
       }
     }).catch(() => {
       const badge = document.getElementById('vercelHealthBadge');
-      if (badge) badge.textContent = 'CyberRelay RTOS v3.2.0 • Ready for Vercel';
+      if (badge) badge.textContent = 'CyberRelay RTOS v4.0.0-LTS • Ready for Vercel';
     });
   </script>
 </body>

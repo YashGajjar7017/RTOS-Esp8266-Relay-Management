@@ -128,6 +128,7 @@ uint16_t ModbusTCPServer::readRegister(uint16_t addr) const {
       return (uint16_t)(stateManager.getAutoSchedHour() * 100U + stateManager.getAutoSchedMin());
     case MB_REG_BUZZER_TEST:       return stateManager.isSirenActive() ? 9 : 0;
     case MB_REG_SYS_CTRL:          return (uint16_t)_pendingPowerCmd;
+    case MB_REG_WIFI_RANGE:        return (uint16_t)stateManager.getWifiRangeLevel();
     default:                       return 0;
   }
 }
@@ -328,6 +329,16 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
         msgOut = "SysCtrl accepts 1=WiFiReconn, 2=MqttSync, 3=SaveFlash, 4=AllOff, 5=ResetLock, 6=Restart, 7=Shutdown";
         return false;
       }
+      return true;
+    }
+    case MB_REG_WIFI_RANGE: {
+      if (val < WIFI_RANGE_MIN_LEVEL || val > WIFI_RANGE_MAX_LEVEL) {
+        setEx(0x03);
+        msgOut = "Wi-Fi Range must be 1..10 (1=Very Small Area)";
+        return false;
+      }
+      stateManager.setWifiRangeLevel((uint8_t)val, "MODBUS_REG32");
+      msgOut = String("Wi-Fi Area Range -> ") + val + "/10 (" + String(stateManager.getWifiTxPowerDbm(), 1) + " dBm)";
       return true;
     }
     default:
@@ -557,7 +568,8 @@ String ModbusTCPServer::getMappingJson() const {
     { MB_REG_RELAY_MASK,        "RELAYS_1_4_MASK",   "bit0..3 (0..15)",      true  },
     { MB_REG_AUTO_SCHED_HM,     "AUTO_SCHED_HHMM",   "HHMM (e.g. 2230)",     true  },
     { MB_REG_BUZZER_TEST,       "BUZZER_TEST",       "1=ACK,2=OK,3=Fail,4=Mute", true },
-    { MB_REG_SYS_CTRL,          "WHOLE_ESP_CTRL",    "1=WiFi,2=MQTT,3=Save,4=AllOff,6=Rst,7=Off", true }
+    { MB_REG_SYS_CTRL,          "WHOLE_ESP_CTRL",    "1=WiFi,2=MQTT,3=Save,4=AllOff,6=Rst,7=Off", true },
+    { MB_REG_WIFI_RANGE,        "WIFI_RANGE_LVL",    "1..10 (1=Micro Area)", true }
   };
   for (size_t i = 0; i < sizeof(meta) / sizeof(meta[0]); i++) {
     JsonObject r = regs.createNestedObject();

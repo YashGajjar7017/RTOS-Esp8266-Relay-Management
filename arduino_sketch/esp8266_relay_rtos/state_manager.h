@@ -115,6 +115,11 @@ public:
   uint32_t getWeeklyOverUsageSec() const;
   bool isWeeklyOverUsage() const { return _sundayChargedSec > getWeeklyQuotaSec(); }
   void recordAuthorActivity(const char* author, bool isTrigger = false);
+  static float wifiRangeLevelToDbm(uint8_t level);
+  void setWifiRangeLevel(uint8_t level, const char* source = "APP");
+  uint8_t getWifiRangeLevel() const { return _wifiRangeLevel; }
+  float getWifiTxPowerDbm() const { return wifiRangeLevelToDbm(_wifiRangeLevel); }
+  void applyWifiTxPower() const;
   void persistNow() { persistAllRelays(); }
   void safeRestart(const char* source = "MODBUS_81");
   void safeShutdown(const char* source = "MODBUS_81");
@@ -240,8 +245,12 @@ private:
   uint32_t _lastAutoStopMinute;
   uint32_t _sundayChargedSec;
   uint32_t _sundayWindowEpoch;
+  uint32_t _weeklyExtraUsedSec;
   bool _sundayPendingExt;
   bool _phoneSyncedOnce;
+  uint8_t _wifiRangeLevel;
+  uint8_t _pendingUnsyncedCycles;
+  char _pendingUnsyncedAuthor[20];
 
   // System & Wireless Event Logs
   SystemLogEntry _systemLogs[MAX_SYSTEM_LOGS];

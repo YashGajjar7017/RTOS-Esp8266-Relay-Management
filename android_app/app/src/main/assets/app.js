@@ -168,6 +168,7 @@ const App = (() => {
       otaPort500Enabled: true,
       sundayPendingExt: false,
       pendingSundaySec: 0,
+      wifiRangeLevel: 2,
       wifiTxPowerDbm: 2.0
     },
     weeklyQuota: {
@@ -219,6 +220,7 @@ const App = (() => {
       dutyPercent: 0,
       extraTimeGrantsCount: 0,
       extraTimeTotalMinutes: 0,
+      extraTimeUsedSeconds: 0,
       suspiciousTouchCount: 0,
       scheduleFollowed: true,
       lastMonthYear: 'November 2026',
@@ -748,7 +750,7 @@ const App = (() => {
       localStorage.setItem('cyberrelay_theme', state.theme);
     } catch (e) { }
     const labelMap = {
-      'default': 'Dark Mode (Obsidian)',
+      'default': 'Classic Glassy Prism (Obsidian)',
       'light': 'White Light Mode',
       'liquid-glass': 'Full Transparent Glass',
       'ola-neon': 'Ola EV Hyper-Mint',
@@ -877,7 +879,12 @@ const App = (() => {
     const navBtn = document.getElementById('nav' + viewKey.charAt(0).toUpperCase() + viewKey.slice(1));
     if (navBtn) navBtn.classList.add('active');
 
-    if (viewKey === 'cloud') {
+    if (viewKey === 'analytics') {
+      if (state.connectionMode === 'local' && state.espHost) {
+        fetchCalendarFromEsp(true);
+      }
+      renderCalendar();
+    } else if (viewKey === 'cloud') {
       renderCloudLogs();
     } else if (viewKey === 'console') {
       renderLiveConsole();
@@ -1983,6 +1990,7 @@ const App = (() => {
         if (p.wifiSta !== undefined && state.ack) state.ack.wifiConnected = (p.wifiSta === true);
         if (p.sunExt !== undefined) state.system.sundayPendingExt = (p.sunExt === true);
         if (p.sunRem !== undefined) state.system.pendingSundaySec = parseInt(p.sunRem, 10) || 0;
+        if (p.txLvl !== undefined) state.system.wifiRangeLevel = Math.max(1, Math.min(10, parseInt(p.txLvl, 10) || 2));
         if (p.txDbm !== undefined) state.system.wifiTxPowerDbm = parseFloat(p.txDbm);
         if (p.wUsed !== undefined || p.wQuota !== undefined) {
           const u = parseInt(p.wUsed !== undefined ? p.wUsed : (state.weeklyQuota?.usedSec || 0), 10) || 0;
@@ -3292,6 +3300,9 @@ const App = (() => {
         if (qBadge) qBadge.textContent = state.autoSched.enabled ? `ARMED (${hhS}:${mmS} → ${hhE}:${mmE})` : 'OFF';
       }
     }
+    if (data.wifiRangeLevel !== undefined) {
+      state.system.wifiRangeLevel = Math.max(1, Math.min(10, parseInt(data.wifiRangeLevel, 10) || 2));
+    }
     if (data.wifiTxPowerDbm !== undefined) {
       state.system.wifiTxPowerDbm = parseFloat(data.wifiTxPowerDbm);
     }
@@ -3373,7 +3384,10 @@ const App = (() => {
       state.analytics.totalOffHours = parseFloat(data.analytics.totalOffHours || 0);
       state.analytics.totalCycles = parseInt(data.analytics.totalCycles || data.analytics.totalCyclesCount || 0, 10);
       state.analytics.extraTimeGrantsCount = parseInt(data.analytics.extraTimeGrantsCount || 0, 10);
-      state.analytics.extraTimeTotalMinutes = parseInt(data.analytics.extraTimeTotalMinutes || 0, 10);
+      state.analytics.extraTimeUsedSeconds = parseInt(data.analytics.extraTimeUsedSeconds || 0, 10) || 0;
+      state.analytics.extraTimeTotalMinutes = state.analytics.extraTimeUsedSeconds > 0
+        ? Math.round(state.analytics.extraTimeUsedSeconds / 60.0)
+        : (parseInt(data.analytics.extraTimeTotalMinutes || 0, 10) || 0);
       state.analytics.suspiciousTouchCount = parseInt(data.analytics.suspiciousTouchCount || 0, 10);
       state.analytics.scheduleFollowed = data.analytics.scheduleFollowed !== false;
       state.analytics.lastMonthYear = data.analytics.lastMonthYear || 'November 2026';
@@ -4611,6 +4625,67 @@ const App = (() => {
   // ---------------------------------------------------------------------------
   // TIMER CONFIG / SETTINGS
   // ---------------------------------------------------------------------------
+  const WIFI_RANGE_TABLE = {
+    1: { dbm: 1.0, label: 'Micro (~1-2m)' },
+    2: { dbm: 2.0, label: 'Small Room' },
+    3: { dbm: 4.0, label: 'Studio' },
+    4: { dbm: 6.5, label: 'Room + Hall' },
+    5: { dbm: 9.0, label: 'Apartment' },
+    6: { dbm: 11.5, label: '2-Room Home' },
+    7: { dbm: 14.0, label: 'Full Floor' },
+    8: { dbm: 16.5, label: 'Wide Floor' },
+    9: { dbm: 18.5, label: 'Multi-Floor' },
+    10: { dbm: 20.5, label: 'Max Range' }
+  };
+
+  function updateWifiRangeUI(previewLvl) {
+    const lvl = Math.max(1, Math.min(10, parseInt(previewLvl !== undefined ? previewLvl : (state.system.wifiRangeLevel || 2), 10) || 2));
+    const meta = WIFI_RANGE_TABLE[lvl] || WIFI_RANGE_TABLE[2];
+    const dbmVal = (previewLvl !== undefined) ? meta.dbm : (state.system.wifiTxPowerDbm !== undefined ? parseFloat(state.system.wifiTxPowerDbm) : meta.dbm);
+    const slider = document.getElementById('wifiRangeSlider');
+    const badge = document.getElementById('wifiRangeControlBadge');
+    const qpTx = document.getElementById('qpTxDbm');
+    if (slider && previewLvl === undefined && document.activeElement !== slider) {
+      slider.value = String(lvl);
+    }
+    if (badge) badge.textContent = `Lvl ${lvl}/10 • ${dbmVal.toFixed(1)} dBm (${meta.label})`;
+    if (qpTx) qpTx.textContent = `Lvl ${lvl} • ${dbmVal.toFixed(1)} dBm`;
+    const chips = document.querySelectorAll('#wifiRangeChips .wifi-chip-btn');
+    chips.forEach(btn => {
+      const bLvl = parseInt(btn.getAttribute('data-lvl') || '0', 10);
+      btn.classList.toggle('active', bLvl === lvl);
+    });
+  }
+
+  function onWifiRangePreview(val) {
+    updateWifiRangeUI(val);
+  }
+
+  async function applyWifiRange(val) {
+    if (!requireEspAck('Adjust Wi-Fi Range')) return;
+    if (!checkLocalWifiBeforeAction('Adjust Wi-Fi Range')) return;
+    if (!state.currentUser || state.currentUser.role !== 'admin') {
+      toast('Admin login required to adjust Wi-Fi Area Range', 'error');
+      updateWifiRangeUI();
+      return;
+    }
+    const lvl = Math.max(1, Math.min(10, parseInt(val, 10) || 2));
+    const meta = WIFI_RANGE_TABLE[lvl] || WIFI_RANGE_TABLE[2];
+    state.system.wifiRangeLevel = lvl;
+    state.system.wifiTxPowerDbm = meta.dbm;
+    updateWifiRangeUI();
+
+    if (state.simulated) {
+      toast(`Wi-Fi Area Range set to ${lvl}/10 (${meta.dbm.toFixed(1)} dBm) [Sim]`, 'success');
+      return;
+    }
+    if (state.connectionMode === 'cloud') {
+      await sendFirebaseCommand('SET_WIFI_RANGE', { level: lvl });
+    } else {
+      await sendLocalEspCommand('set_wifi_range', { level: lvl });
+    }
+  }
+
   function onTimerInput(which) {
     const hrs = parseFloat(document.getElementById('onHoursSlider')?.value || document.getElementById('inputOnHours')?.value || 8.0);
     const days = parseFloat(document.getElementById('lockoutDaysSlider')?.value || document.getElementById('inputLockoutDays')?.value || 7.0);
@@ -5589,9 +5664,9 @@ const App = (() => {
         }
       }
 
-      await dbPutOtaBlob('staged_github_fw', { name: `AetherVolt-v${manifest.version || '3.2.5'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
+      await dbPutOtaBlob('staged_github_fw', { name: `AetherVolt-v${manifest.version || '4.0.0-LTS'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
       setStatus(`Downloaded & SHA-256 verified all ${totalParts} GitHub parts (${Math.round(totalLen / 1024)} KB). Flashing to ESP8266 AP...`);
-      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '3.2.5'}.bin`, {
+      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.0.0-LTS'}.bin`, {
         transferMode: 'chunks',
         prebuiltParts: partBlobs
       });
@@ -5673,13 +5748,13 @@ const App = (() => {
         vBases.push('https://rtos-esp-8266-relay-management.vercel.app');
 
         let ltsBytes = null;
-        let ltsName = 'CyberRelay-LTS-v3.2.0.bin';
+        let ltsName = 'CyberRelay-LTS-v4.0.0.bin';
         for (const vb of vBases) {
           try {
             setOtaChunkProgress(4, 16, `Checking Locked LTS Channel on ${vb}...`);
             const mRes = await fetch(`${vb}/lts/lts_manifest.json?t=${Date.now()}`, { cache: 'no-store' });
             const meta = mRes && mRes.ok ? await safeParseJsonWithRaw(mRes) : null;
-            const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v3.2.0.bin';
+            const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v4.0.0.bin';
             const bRes = await fetch(`${vb}/lts/${fileSlug}?t=${Date.now()}`, { cache: 'no-store' });
             if (bRes && bRes.ok) {
               const ab = await bRes.arrayBuffer();
@@ -6313,10 +6388,10 @@ const App = (() => {
     const batteryKwh = parseFloat(ev.batteryKwh || 4.0);
     const chargerKw = parseFloat(ev.chargerKw || (batteryKwh / Math.max(0.5, baseHours)));
     let extraHours = parseFloat(ev.extraHoursWeek || 0);
-    if (extraHours <= 0 && (state.analytics.extraTimeTotalMinutes || 0) > 0) {
+    if (extraHours <= 0 && (state.analytics.extraTimeUsedSeconds || 0) > 0) {
+      extraHours = state.analytics.extraTimeUsedSeconds / 3600.0;
+    } else if (extraHours <= 0 && (state.analytics.extraTimeTotalMinutes || 0) > 0) {
       extraHours = state.analytics.extraTimeTotalMinutes / 60.0;
-    } else if (extraHours <= 0 && state.extraBank && state.extraBank.totalSec > 0) {
-      extraHours = state.extraBank.totalSec / 3600.0;
     }
 
     const totalHours = parseFloat(ev.totalWeekHours || (baseHours + extraHours));
@@ -6335,15 +6410,15 @@ const App = (() => {
     if (elRate) elRate.textContent = `${chargerKw.toFixed(3)} kW Rate`;
     if (elBaseH) elBaseH.textContent = baseHours.toFixed(1);
     if (elBaseKwh) elBaseKwh.textContent = `${batteryKwh.toFixed(1)} kWh Battery Pack`;
-    if (elExH) elExH.textContent = `+${extraHours.toFixed(1)}`;
-    if (elExKwh) elExKwh.textContent = `+${extraKwh.toFixed(2)} kWh Extra`;
-    if (elTotH) elTotH.textContent = totalHours.toFixed(1);
+    if (elExH) elExH.textContent = `+${extraHours.toFixed(2)}`;
+    if (elExKwh) elExKwh.textContent = `+${extraKwh.toFixed(2)} kWh Used`;
+    if (elTotH) elTotH.textContent = totalHours.toFixed(2);
     if (elTotKwh) elTotKwh.textContent = `${totalKwh.toFixed(2)} kWh/week Total`;
     if (elFormula) {
       const liveStr = (state.system.mode === 'RELAY_ON' && ev.liveSessionKwh > 0)
         ? ` | Live Session: ${ev.liveSessionKwh.toFixed(3)} kWh`
         : '';
-      elFormula.textContent = `Backend Calc: ${batteryKwh.toFixed(1)} kWh Battery ÷ ${baseHours.toFixed(1)} hrs = ${chargerKw.toFixed(3)} kW | Weekly ${baseHours.toFixed(0)} + ${extraHours.toFixed(1)} = ${totalHours.toFixed(1)} hrs (${totalKwh.toFixed(2)} kWh)${liveStr}`;
+      elFormula.textContent = `Backend Calc (Used Only): ${batteryKwh.toFixed(1)} kWh ÷ ${baseHours.toFixed(1)}h = ${chargerKw.toFixed(3)} kW | Used ${baseHours.toFixed(0)} + ${extraHours.toFixed(2)} = ${totalHours.toFixed(2)} hrs (${totalKwh.toFixed(2)} kWh)${liveStr}`;
     }
 
     // ESP8266 Module Stored Total Watt-Hours (no live current printed on card)
@@ -6402,7 +6477,7 @@ const App = (() => {
     if (qpW) qpW.textContent = `${wVal.toFixed(1)} W`;
     if (qpEw) qpEw.textContent = `${espW.toFixed(2)} W`;
     if (qpWh) qpWh.textContent = `${espTotalWh.toFixed(3)} Wh`;
-    if (qpTx) qpTx.textContent = `${(state.system.wifiTxPowerDbm ?? 2.0).toFixed(0)} dBm`;
+    updateWifiRangeUI();
 
     // Update Flexible Weekly 7.0h Quota Bar & Red Over-Usage Indicator (Reqs 5 & 6)
     const wq = state.weeklyQuota || {};
@@ -7299,17 +7374,18 @@ const App = (() => {
     const repSummary = document.getElementById('briefReportSummaryText');
     const logsBody = document.getElementById('extraTimeLogsBody');
 
-    const extraHrs = ((state.analytics.extraTimeTotalMinutes || 0) / 60.0).toFixed(1);
+    const extraUsedSec = state.analytics.extraTimeUsedSeconds || ((state.analytics.extraTimeTotalMinutes || 0) * 60);
+    const extraHrs = (extraUsedSec / 3600.0).toFixed(2);
     if (exCountEl) exCountEl.textContent = state.analytics.extraTimeGrantsCount || 0;
     if (exHrsEl) exHrsEl.textContent = extraHrs;
     if (suspEl) suspEl.textContent = state.analytics.suspiciousTouchCount || 0;
 
     if (compBadge) {
-      if (state.analytics.extraTimeGrantsCount === 0) {
-        compBadge.textContent = '✅ SCHEDULE FOLLOWED (100%)';
+      if (extraUsedSec === 0) {
+        compBadge.textContent = '✅ SCHEDULE FOLLOWED (0.00h Extra Used)';
         compBadge.className = 'state-badge badge-active';
       } else {
-        compBadge.textContent = `⚠️ EXTRA TIME (${state.analytics.extraTimeGrantsCount} GRANTS / +${extraHrs}h)`;
+        compBadge.textContent = `⚠️ EXTRA USED: +${extraHrs}h (${state.analytics.extraTimeGrantsCount || 0} grants)`;
         compBadge.className = 'state-badge badge-lockout';
       }
     }
@@ -7318,9 +7394,9 @@ const App = (() => {
       repMonthLbl.textContent = `${state.analytics.month} & Last Month: ${state.analytics.lastMonthYear}`;
     }
     if (repSummary) {
-      const currStatus = state.analytics.extraTimeGrantsCount === 0
-        ? `Strict Sunday-to-Sunday schedule FOLLOWED (0 extra time grants).`
-        : `Extra Time Granted ${state.analytics.extraTimeGrantsCount} time(s) totaling +${extraHrs} hours.`;
+      const currStatus = extraUsedSec === 0
+        ? `0.00 hrs extra runtime used (${state.analytics.extraTimeGrantsCount || 0} bank grant(s), untouched).`
+        : `Extra Runtime Actually Used: +${extraHrs} hrs (${state.analytics.extraTimeGrantsCount || 0} grant(s)).`;
       const lastHrs = ((state.analytics.lastMonthExtraMinutes || 0) / 60.0).toFixed(1);
       const lastStatus = state.analytics.lastMonthFollowed
         ? `${state.analytics.lastMonthYear}: Strictly Followed (0 overrides, ${state.analytics.lastMonthCycles} cycles).`
@@ -7360,9 +7436,9 @@ const App = (() => {
     renderCalendar();
   }
 
-  async function fetchCalendarFromEsp() {
+  async function fetchCalendarFromEsp(silent = false) {
     if (state.connectionMode !== 'local' || !state.espHost) {
-      toast('Calendar updates automatically via Cloud MQTT telemetry', 'info');
+      if (!silent) toast('Calendar updates automatically via Cloud MQTT telemetry', 'info');
       renderCalendar();
       return;
     }
@@ -7375,10 +7451,10 @@ const App = (() => {
         });
         try { localStorage.setItem('cyberrelay_calendar_cache', JSON.stringify(state.calendarMap)); } catch (e) {}
         renderCalendar();
-        toast('Calendar refreshed from ESP8266 flash!', 'success');
+        if (!silent) toast('Calendar refreshed from ESP8266 flash!', 'success');
       }
     } catch (e) {
-      toast('Calendar sync error: ' + e.message, 'error');
+      if (!silent) toast('Calendar sync error: ' + e.message, 'error');
     }
   }
 
@@ -7408,6 +7484,7 @@ const App = (() => {
       const ymd = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const rec = map[ymd];
       const runSec = rec ? parseInt(rec.s || 0, 10) : 0;
+      const cycCnt = rec ? parseInt(rec.c || 0, 10) : 0;
       const overSec = rec ? parseInt(rec.o || 0, 10) : 0;
       const hrs = (runSec / 3600.0).toFixed(1);
       const auth = rec ? (rec.la || (rec.a ? rec.a.split(',')[0] : '')) : '';
@@ -7415,11 +7492,11 @@ const App = (() => {
         'cal-cell',
         ymd === todayYmd ? 'is-today' : '',
         ymd === state.selectedCalDate ? 'is-selected' : '',
-        overSec > 0 ? 'is-over-usage' : (runSec > 0 ? 'has-usage' : '')
+        overSec > 0 ? 'is-over-usage' : (runSec > 0 || cycCnt > 0 ? 'has-usage' : '')
       ].filter(Boolean).join(' ');
       html += `<div class="${cls}" onclick="App.selectCalendarDay('${ymd}')">
-        <span class="cal-day-num">${d}</span>
-        ${runSec > 0 ? `<span class="cal-hrs">${hrs}h</span>` : ''}
+        <div class="cal-top-row"><span class="cal-day-num">${d}</span>${cycCnt > 0 ? `<span class="cal-cyc">${cycCnt}c</span>` : ''}</div>
+        ${(runSec > 0 || cycCnt > 0) ? `<span class="cal-hrs">${hrs}h</span>` : ''}
         ${auth ? `<span class="cal-auth">${escapeHtml(auth)}</span>` : ''}
       </div>`;
     }
@@ -7534,6 +7611,8 @@ const App = (() => {
     rejectAdminApproval,
     cancelWaitingRequest,
     onTimerInput,
+    onWifiRangePreview,
+    applyWifiRange,
     saveTimers,
     saveAutoSchedule,
     applyQuickSchedule,

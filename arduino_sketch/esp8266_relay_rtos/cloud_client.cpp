@@ -449,6 +449,17 @@ void CloudClient::processCommandPayload(const String& payload) {
     if (doc.containsKey("sundayScheduleEnabled")) {
       stateManager.setSundayScheduleEnabled(doc["sundayScheduleEnabled"] | true);
     }
+    if (doc.containsKey("wifiRangeLevel")) {
+      int lvl = doc["wifiRangeLevel"] | -1;
+      if (lvl >= WIFI_RANGE_MIN_LEVEL && lvl <= WIFI_RANGE_MAX_LEVEL) {
+        stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
+      }
+    }
+  } else if (strcmp(action, "SET_WIFI_RANGE") == 0) {
+    int lvl = doc["level"] | (doc["wifiRangeLevel"] | -1);
+    if (lvl >= WIFI_RANGE_MIN_LEVEL && lvl <= WIFI_RANGE_MAX_LEVEL) {
+      stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
+    }
   } else if (strcmp(action, "SET_AUTO_SCHEDULE") == 0) {
     bool en = doc["enabled"] | false;
     int8_t day = doc["day"] | -1;

@@ -193,7 +193,8 @@ void WebServerAPI::setupRoutes() {
     p["wUsed"] = stateManager.getWeeklyUsedSec();
     p["wQuota"] = stateManager.getWeeklyQuotaSec();
     p["wOver"] = stateManager.getWeeklyOverUsageSec();
-    p["txDbm"] = WIFI_TX_POWER_DBM;
+    p["txLvl"] = stateManager.getWifiRangeLevel();
+    p["txDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
     String out;
     out.reserve(620);
     serializeJson(p, out);
@@ -565,22 +566,41 @@ void WebServerAPI::handlePostConfig() {
 
   float onHours = doc["onHours"] | -1.0f;
   float lockoutDays = doc["lockoutDays"] | -1.0f;
+  int wifiRangeLevel = doc.containsKey("wifiRangeLevel") ? (doc["wifiRangeLevel"] | -1) : -1;
 
-  if (onHours < MIN_ON_HOURS || onHours > MAX_ON_HOURS ||
-      lockoutDays < MIN_LOCKOUT_DAYS || lockoutDays > MAX_LOCKOUT_DAYS) {
-    sendError(400, "Values out of allowed range");
+  bool updatedAnything = false;
+  if (onHours > 0.0f || lockoutDays > 0.0f) {
+    if (onHours < MIN_ON_HOURS || onHours > MAX_ON_HOURS ||
+        lockoutDays < MIN_LOCKOUT_DAYS || lockoutDays > MAX_LOCKOUT_DAYS) {
+      sendError(400, "Values out of allowed range");
+      return;
+    }
+    if (!stateManager.updateTimers(onHours, lockoutDays)) {
+      sendError(500, "Failed to persist timer configuration");
+      return;
+    }
+    updatedAnything = true;
+  }
+
+  if (wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL) {
+    stateManager.setWifiRangeLevel((uint8_t)wifiRangeLevel, "APP_CONFIG");
+    updatedAnything = true;
+  } else if (wifiRangeLevel != -1) {
+    sendError(400, "Wi-Fi Range Level must be 1 to 10");
     return;
   }
 
-  if (stateManager.updateTimers(onHours, lockoutDays)) {
-    StaticJsonDocument<128> resp;
+  if (updatedAnything) {
+    StaticJsonDocument<160> resp;
     resp["success"] = true;
-    resp["message"] = "Timing configuration updated and saved";
+    resp["wifiRangeLevel"] = stateManager.getWifiRangeLevel();
+    resp["wifiTxPowerDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
+    resp["message"] = "Configuration updated and saved";
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
   } else {
-    sendError(500, "Failed to persist configuration");
+    sendError(400, "No valid settings supplied");
   }
 }
 
@@ -845,6 +865,26 @@ void WebServerAPI::handlePostControl() {
     webServerAPI.setOtaServerEnabled(en);
     sendJsonResponse(200, en ? "{\"success\":true,\"otaPort500Enabled\":true,\"message\":\"OTA Port 500 ENABLED\"}"
                              : "{\"success\":true,\"otaPort500Enabled\":false,\"message\":\"OTA Port 500 DISABLED\"}");
+  }
+  else if (strcmp(action, "set_wifi_range") == 0) {
+    if (strcmp(userRole, "admin") != 0) {
+      sendError(403, "Only Administrator can adjust Wi-Fi Area Range.");
+      return;
+    }
+    int lvl = doc["level"] | (doc["wifiRangeLevel"] | -1);
+    if (lvl < WIFI_RANGE_MIN_LEVEL || lvl > WIFI_RANGE_MAX_LEVEL) {
+      sendError(400, "Wi-Fi Range must be between 1 (Very Small Area) and 10 (Max Range).");
+      return;
+    }
+    stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
+    StaticJsonDocument<160> resp;
+    resp["success"] = true;
+    resp["wifiRangeLevel"] = stateManager.getWifiRangeLevel();
+    resp["wifiTxPowerDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
+    resp["message"] = String("Wi-Fi Area Range set to ") + lvl + "/10 (" + String(stateManager.getWifiTxPowerDbm(), 1) + " dBm)";
+    String out;
+    serializeJson(resp, out);
+    sendJsonResponse(200, out);
   }
   else {
     sendError(400, "Unknown action");

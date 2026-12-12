@@ -61,9 +61,12 @@
 #define OTA_PORT                  500      // Dedicated OTA Updater HTTP Port (:500)
 #define ARDUINO_OTA_PORT          8266     // Dedicated ArduinoIDE OTA Port (avoids TCP 500 port collision)
 #define OTA_PORT_500_DEFAULT      true     // Default state persisted in Flash (/settings.json)
-#define EEPROM_BACKUP_MAGIC       0xA7E95303UL // Dedicated EEPROM (0x3FB000) NV partition signature
+#define EEPROM_BACKUP_MAGIC       0xA7E95304UL // Dedicated EEPROM (0x3FB000) NV partition signature
 #define DEVICE_NAME               "AetherVolt-Core-8266"
-#define WIFI_TX_POWER_DBM         2.0f     // Shrink Wi-Fi TX power to 2 dBm for limited small room range + low current draw
+#define WIFI_RANGE_MIN_LEVEL      1        // Level 1 = ~1 dBm (Very Small Area, 1-2m)
+#define WIFI_RANGE_MAX_LEVEL      10       // Level 10 = 20.5 dBm (Maximum Whole-Home Range)
+#define WIFI_RANGE_DEFAULT_LEVEL  2        // Default custom level 2 (2.0 dBm)
+#define WIFI_TX_POWER_DBM         2.0f     // Fallback TX power when using default level 2
 #define WATCHDOG_TIMEOUT_SEC      8        // ESP8266 Hardware Watchdog (8 seconds)
 #define MIN_SAFE_HEAP_BYTES       5200     // Software Watchdog heap floor protection
 #define TIME_WIFI_PRIORITY_SEC    10       // Priority 1: allow Wi-Fi NTP 10s before falling back to Phone AP time
@@ -145,7 +148,8 @@
 #define MB_REG_AUTO_SCHED_HM      29       // Holding RW: Auto-Schedule HHMM (e.g. 2230 = 22:30)
 #define MB_REG_BUZZER_TEST        30       // Holding RW: 1=ACK, 2=OTA_OK, 3=OTA_FAIL, 4=Mute Siren
 #define MB_REG_SYS_CTRL           31       // Holding RW: 1=WiFiReconn, 2=MqttReconn, 3=SaveFlash, 4=AllOff, 5=ResetLock, 6=Restart, 7=Shutdown
-#define MB_REG_COUNT              32
+#define MB_REG_WIFI_RANGE         32       // Holding RW: Wi-Fi TX Area Range Level (1..10; 1=Very Small Area)
+#define MB_REG_COUNT              33
 
 // Station mode to connect ESP8266 to Home/Internet Wi-Fi for Firebase Cloud Control
 #define ENABLE_INTERNET_WIFI      true
@@ -194,4 +198,4 @@
 #define MAX_USERS                 8
 #define INCODE_MASTER_OTP         "170826" // Built-in in-code Admin / Offline verification OTP
 #define INCODE_OPERATOR_OTP       "202607" // Built-in in-code Operator fallback OTP
-#define FIRMWARE_VERSION          "3.2.5-WDT-LWT"
+#define FIRMWARE_VERSION          "4.0.0-LTS"

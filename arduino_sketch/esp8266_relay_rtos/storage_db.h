@@ -32,8 +32,9 @@ struct MonthlyAnalytics {
   uint32_t totalOnSeconds;    // Total seconds relay was active this month
   uint32_t totalOffSeconds;   // Total seconds relay was inactive/locked this month
   uint32_t totalCyclesCount;  // Total times relay was turned on this month
-  uint16_t extraTimeGrantsCount;   // Number of emergency extra time overrides this month
-  uint32_t extraTimeTotalMinutes;  // Total extra minutes granted this month
+  uint16_t extraTimeGrantsCount;   // Number of emergency extra time grants this month
+  uint32_t extraTimeTotalMinutes;  // Total ACTUAL USED extra minutes this month (only consumed runtime)
+  uint32_t extraTimeUsedSec;       // Exact ACTUAL USED extra seconds (only consumed runtime)
   uint16_t suspiciousTouchCount;   // Number of unauthorized cooldown touch alarms
   uint32_t lastMonthOnSeconds;
   uint32_t lastMonthOffSeconds;
@@ -87,6 +88,7 @@ struct ScheduleTimeStore {
   uint32_t autoSchedEndEpoch;    // Full Date+Time schedule stop Unix epoch
   uint32_t sundayChargedSec;     // Accumulated weekly charging seconds (7h allowance + over-usage)
   uint32_t sundayWindowEpoch;    // Sunday 00:00 week identifier epoch
+  uint32_t weeklyExtraUsedSec;   // Actual consumed weekly extra/over-usage seconds
   bool valid;
 };
 
@@ -113,6 +115,9 @@ struct ProtectedNvBackup {
   uint32_t sundayChargedSec;
   uint32_t sundayWindowEpoch;
   uint32_t targetEndEpoch;
+  uint8_t wifiRangeLevel;
+  uint32_t extraTimeUsedSec;
+  uint32_t weeklyExtraUsedSec;
   uint32_t checksum;
 };
 
@@ -120,6 +125,7 @@ struct SystemSettings {
   float onHours;
   float lockoutDays;
   bool otaPort500Enabled;
+  uint8_t wifiRangeLevel;
 };
 
 struct PersistentState {
@@ -156,6 +162,8 @@ public:
   bool saveAnalytics(const MonthlyAnalytics& analytics);
   void recordStateSecond(bool relayOn);
   void recordEspWattSecond(float espWatts);
+  void recordExtraUsedSecond();
+  void flushAnalyticsNow() { saveAnalytics(_analytics); }
   void recordCycleTriggered();
   void recordSuspiciousTouch();
   bool checkMonthRollover(const char* currentMonthYear);

@@ -50,8 +50,11 @@ StateManager::StateManager() :
   _lastAutoStopMinute(0),
   _sundayChargedSec(0),
   _sundayWindowEpoch(0),
+  _weeklyExtraUsedSec(0),
   _sundayPendingExt(false),
   _phoneSyncedOnce(false),
+  _wifiRangeLevel(WIFI_RANGE_DEFAULT_LEVEL),
+  _pendingUnsyncedCycles(0),
   _logCount(0),
   _ackVerified(false),
   _otaPort500Enabled(OTA_PORT_500_DEFAULT),
@@ -63,6 +66,7 @@ StateManager::StateManager() :
   _wifiDownSinceMs(0),
   _lowHeapSinceMs(0)
 {
+  _pendingUnsyncedAuthor[0] = '\0';
   strncpy(_timeSource, "WAIT_SYNC", sizeof(_timeSource) - 1);
   _timeSource[sizeof(_timeSource) - 1] = '\0';
   memset(_relays, 0, sizeof(_relays));
@@ -368,6 +372,8 @@ void StateManager::begin() {
     _autoSchedEndEpoch = sched.autoSchedEndEpoch;
     _sundayChargedSec = sched.sundayChargedSec;
     _sundayWindowEpoch = sched.sundayWindowEpoch;
+    _weeklyExtraUsedSec = sched.weeklyExtraUsedSec;
+    _weeklyExtraMinutes = _weeklyExtraUsedSec / 60UL;
     if (sched.lastKnownEpoch > 1700000000UL) {
       addSystemLog("CLOCK_WAIT", "Restored flash schedule. Waiting for Phone/NTP Date & Time sync...");
     }
@@ -381,10 +387,12 @@ void StateManager::begin() {
   // Request background SNTP as backup when WiFi internet is connected
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
-  // Restore persisted Admin Port 500 OTA toggle from Flash
+  // Restore persisted Admin Port 500 OTA toggle & Wi-Fi Area Range Level (1..10) from Flash
   SystemSettings bootCfg;
   storageDB.loadSettings(bootCfg);
   _otaPort500Enabled = bootCfg.otaPort500Enabled;
+  _wifiRangeLevel = (bootCfg.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && bootCfg.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
+    ? bootCfg.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
 
   // Load relays from LittleFS or restore legacy settings
   if (!loadAllRelays()) {
@@ -661,12 +669,54 @@ uint32_t StateManager::getPendingSundaySec() const {
 }
 
 void StateManager::recordAuthorActivity(const char* author, bool isTrigger) {
-  if (!_timeSynced || _currentEpoch < 1700000000UL) return;
+  const char* authName = (author && strlen(author) > 0) ? author : "System";
+  if (!_timeSynced || _currentEpoch < 1700000000UL) {
+    if (isTrigger) {
+      if (_pendingUnsyncedCycles < 250) _pendingUnsyncedCycles++;
+      strncpy(_pendingUnsyncedAuthor, authName, sizeof(_pendingUnsyncedAuthor) - 1);
+      _pendingUnsyncedAuthor[sizeof(_pendingUnsyncedAuthor) - 1] = '\0';
+    }
+    return;
+  }
   char ymd[12];
   formatLocalYmd(_currentEpoch, _tzOffsetSec, ymd, sizeof(ymd));
   if (ymd[0] == '2') {
-    storageDB.recordDailyAccess(ymd, (author && strlen(author) > 0) ? author : "System", isTrigger, 0, isWeeklyOverUsage());
+    storageDB.recordDailyAccess(ymd, authName, isTrigger, 0, isWeeklyOverUsage());
   }
+}
+
+float StateManager::wifiRangeLevelToDbm(uint8_t level) {
+  static const float kDbmTable[11] = {
+    1.0f, 1.0f, 2.0f, 4.0f, 6.5f, 9.0f, 11.5f, 14.0f, 16.5f, 18.5f, 20.5f
+  };
+  if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
+  if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
+  return kDbmTable[level];
+}
+
+void StateManager::applyWifiTxPower() const {
+  WiFi.setOutputPower(getWifiTxPowerDbm());
+}
+
+void StateManager::setWifiRangeLevel(uint8_t level, const char* source) {
+  if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
+  if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
+  _wifiRangeLevel = level;
+  applyWifiTxPower();
+  _telemetryDirty = true;
+
+  SystemSettings s;
+  storageDB.loadSettings(s);
+  s.onHours = _relays[0].onHours;
+  s.lockoutDays = _relays[0].lockoutDays;
+  s.otaPort500Enabled = _otaPort500Enabled;
+  s.wifiRangeLevel = _wifiRangeLevel;
+  storageDB.saveSettings(s);
+  markPersistPending();
+
+  float dbm = getWifiTxPowerDbm();
+  Serial.printf("[WIFI_RANGE] Range set to %u/10 (%.1f dBm) by %s\n", _wifiRangeLevel, dbm, source ? source : "APP");
+  addSystemLog("WIFI_RANGE", (String("Area ") + _wifiRangeLevel + "/10 (" + String(dbm, 1) + " dBm)").c_str());
 }
 
 void StateManager::safeRestart(const char* source) {
@@ -802,6 +852,18 @@ void StateManager::syncDateTime(uint32_t epochSec, int32_t tzOffsetSec, const ch
   if (firstSyncSinceBoot) {
     addSystemLog("TIME_SYNC", (String("Clock synced by ") + source + ": " + getDayOfWeekName() + " " + getCurrentDateStr()).c_str());
     recalculateScheduleOnTimeSync(hadStored && stored.valid, stored.targetEndEpoch, stored.savedLockoutEndEpoch);
+    if (_pendingUnsyncedCycles > 0) {
+      char ymd[12];
+      formatLocalYmd(_currentEpoch, _tzOffsetSec, ymd, sizeof(ymd));
+      if (ymd[0] == '2') {
+        const char* auth = (strlen(_pendingUnsyncedAuthor) > 0) ? _pendingUnsyncedAuthor : "System";
+        while (_pendingUnsyncedCycles > 0) {
+          storageDB.recordDailyAccess(ymd, auth, true, 0, isWeeklyOverUsage());
+          _pendingUnsyncedCycles--;
+        }
+      }
+      _pendingUnsyncedCycles = 0;
+    }
   } else if (isNtp) {
     addSystemLog("NTP_UPG", (String("Internet NTP updated phone clock: ") + getCurrentDateStr()).c_str());
   }
@@ -904,7 +966,7 @@ bool StateManager::grantExtraTime(uint16_t minutes, const char* grantedBy, const
   _extraGrantedBy[sizeof(_extraGrantedBy) - 1] = '\0';
   strncpy(_extraReason, note, sizeof(_extraReason) - 1);
   _extraReason[sizeof(_extraReason) - 1] = '\0';
-  _weeklyExtraMinutes += minutes;
+  // NOTE: Do NOT add granted whole minutes upfront; extraHoursWeek / analytics count ONLY time actually used!
 
   // Req 2: Do NOT turn relay ON immediately! Bank extra time until user touches D2 or clicks Start!
   if (_relays[0].mode == MODE_RELAY_ON && _isExtraTimeSession) {
@@ -950,6 +1012,8 @@ bool StateManager::triggerExtraTime(const char* source) {
   _relays[0].onRemainingSec = _extraTimeRemainingSec;
   _targetEndEpoch = _timeSynced ? (_currentEpoch + _extraTimeRemainingSec) : 0;
   applyRelayHardware(0, true);
+  storageDB.recordCycleTriggered();
+  recordAuthorActivity(source ? source : "USER", true);
 
   _telemetryDirty = true;
   snprintf(_scheduleNote, sizeof(_scheduleNote), "Extra Time ON (%s): %.1fh left", source ? source : "USER", _extraTimeRemainingSec / 3600.0f);
@@ -1042,7 +1106,12 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
         _savedLockoutEndEpoch = 0;
         _targetEndEpoch = 0;
         if (prevMode == MODE_LOCKOUT) {
-          _weeklyExtraMinutes = 0; // Fresh Sunday-to-Sunday week begins
+          _weeklyExtraMinutes = 0;
+          _weeklyExtraUsedSec = 0;
+        }
+        if (index == 0 && prevMode == MODE_RELAY_ON) {
+          storageDB.flushAnalyticsNow();
+          storageDB.saveCalendar();
         }
         if (_sundayChargedSec >= 120 && getPendingSundaySec() > 60UL) {
           uint32_t remQuota = getPendingSundaySec();
@@ -1060,10 +1129,12 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
       _relays[index].totalOnSec = (uint32_t)(_relays[index].onHours * 3600.0f);
       _relays[index].onRemainingSec = _relays[index].totalOnSec;
       applyRelayHardware(index, true);
+      if (prevMode != MODE_RELAY_ON) {
+        storageDB.recordCycleTriggered();
+      }
       if (index == 0) {
         _isExtraTimeSession = false;
         _targetEndEpoch = _timeSynced ? (_currentEpoch + _relays[index].totalOnSec) : 0;
-        storageDB.recordCycleTriggered();
         if (_timeSynced && _targetEndEpoch > 1700000000UL) {
           char endBuf[24];
           formatLocalDateTime(_targetEndEpoch, _tzOffsetSec, endBuf, sizeof(endBuf));
@@ -1198,12 +1269,14 @@ void StateManager::handleTouchSensor() {
 #else
         /* Lockdown disabled: treat touch as normal toggle ON */
         transitionRelayTo(0, MODE_RELAY_ON);
+        recordAuthorActivity("TOUCH_D2", true);
 #endif
       } else if (_relays[0].mode == MODE_IDLE) {
         // Standard full charge cycle (7.0h default)
         Serial.println(F("[TOUCH] D2 Switch pressed: Starting Standard Charge Cycle!"));
         addSystemLog("TOUCH", "D2 Switch pressed: Starting Standard Relay ON Cycle");
         transitionRelayTo(0, MODE_RELAY_ON);
+        recordAuthorActivity("TOUCH_D2", true);
       }
     } else if (!isTouched) {
       _touchTriggered = false;
@@ -1226,7 +1299,8 @@ void StateManager::tickOneSecond() {
   // Record runtime analytics & store cumulative ESP8266 energy consumption in Watt-hours (Wh)
   if (_relayCount > 0) {
     storageDB.recordStateSecond(_relays[0].relayActive);
-    float staMa = (WiFi.status() == WL_CONNECTED) ? ((WIFI_TX_POWER_DBM <= 4.0f) ? 24.0f : 64.0f) : 0.0f;
+    float txDbmNow = getWifiTxPowerDbm();
+    float staMa = (WiFi.status() == WL_CONNECTED) ? (18.0f + txDbmNow * 2.2f) : 0.0f;
     float espMaTick = 68.0f + ((float)WiFi.softAPgetStationNum() * 12.0f) + staMa +
       (_relays[0].relayActive ? 44.0f : 0.0f) + (_sirenActive ? 28.0f : 0.0f);
     storageDB.recordEspWattSecond(3.30f * (espMaTick / 1000.0f));
@@ -1284,7 +1358,12 @@ void StateManager::tickOneSecond() {
     }
   }
 
-  // Weekly 7h quota (usable any day Sun-Sat) + Over-Usage counter + Daily Calendar runtime
+  // Weekly 7h quota (usable any day Sun-Sat) + Used-Only Extra/Over-Usage counter + Daily Calendar runtime
+  if (_relayCount > 0 && _relays[0].mode == MODE_RELAY_ON && _relays[0].relayActive && _isExtraTimeSession) {
+    _weeklyExtraUsedSec++;
+    _weeklyExtraMinutes = (_weeklyExtraUsedSec + 30UL) / 60UL;
+    storageDB.recordExtraUsedSecond();
+  }
   if (_timeSynced && _relayCount > 0) {
     time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
     struct tm tmVal;
@@ -1294,15 +1373,24 @@ void StateManager::tickOneSecond() {
     if (_sundayWindowEpoch == 0 || weekSunStart > _sundayWindowEpoch + 3600UL) {
       _sundayWindowEpoch = weekSunStart;
       _sundayChargedSec = 0;
+      _weeklyExtraUsedSec = 0;
+      _weeklyExtraMinutes = 0;
       _sundayPendingExt = false;
     }
     if (_relays[0].mode == MODE_RELAY_ON && _relays[0].relayActive) {
       _sundayChargedSec++;
       bool overNow = (_sundayChargedSec > getWeeklyQuotaSec());
-      if (overNow && !_sundayPendingExt) {
-        _sundayPendingExt = true;
-        addSystemLog("OVER_USAGE", "Weekly 7.0h quota exceeded -> Over-Usage Red Alert active");
-        _telemetryDirty = true;
+      if (overNow) {
+        if (!_sundayPendingExt) {
+          _sundayPendingExt = true;
+          addSystemLog("OVER_USAGE", "Weekly 7.0h quota exceeded -> Over-Usage Red Alert active");
+          _telemetryDirty = true;
+        }
+        if (!_isExtraTimeSession) {
+          _weeklyExtraUsedSec++;
+          _weeklyExtraMinutes = (_weeklyExtraUsedSec + 30UL) / 60UL;
+          storageDB.recordExtraUsedSecond();
+        }
       }
       char ymdBuf[12];
       formatLocalYmd(_currentEpoch, _tzOffsetSec, ymdBuf, sizeof(ymdBuf));
@@ -1311,6 +1399,7 @@ void StateManager::tickOneSecond() {
       }
       if ((_uptimeSeconds % 60) == 0) {
         storageDB.saveCalendar();
+        storageDB.flushAnalyticsNow();
       }
     }
   }
@@ -1727,6 +1816,7 @@ void StateManager::persistAllRelays() {
   sched.autoSchedEndEpoch = _autoSchedEndEpoch;
   sched.sundayChargedSec = _sundayChargedSec;
   sched.sundayWindowEpoch = _sundayWindowEpoch;
+  sched.weeklyExtraUsedSec = _weeklyExtraUsedSec;
   sched.valid = (_timeSynced && _currentEpoch > 1700000000UL);
   storageDB.saveScheduleTime(sched);
 }
@@ -1811,11 +1901,12 @@ StateManager::LivePowerSnapshot StateManager::getLivePowerSnapshot() const {
   snap.sessionWh = snap.wattsW * snap.activeElapsedHrs;
   snap.sessionKwh = snap.sessionWh / 1000.0f;
 
-  // Live RTOS ESP8266 Board Supply Volts, Milliamps & Watts (derived from live HW activity & 2 dBm TX power)
+  // Live RTOS ESP8266 Board Supply Volts, Milliamps & Watts (derived from live HW activity & custom Wi-Fi Range dBm)
   int rssi = WiFi.RSSI();
   uint8_t apClients = WiFi.softAPgetStationNum();
   uint32_t heapUsedDelta = (ESP.getFreeHeap() < 40000UL) ? (40000UL - ESP.getFreeHeap()) : 0UL;
-  float txScale = (WIFI_TX_POWER_DBM <= 4.0f) ? 0.42f : 1.0f;
+  float txDbmNow = getWifiTxPowerDbm();
+  float txScale = 0.35f + (txDbmNow / 20.5f) * 0.65f;
   float rssiTxBoost = (rssi < -65 && rssi > -110) ? ((float)(-65 - rssi) * 0.20f * txScale) : 0.0f;
   float espMa = 68.0f + ((float)apClients * 12.0f) + ((float)heapUsedDelta / 1200.0f);
   if (WiFi.status() == WL_CONNECTED) espMa += (58.0f * txScale) + rssiTxBoost;
@@ -1874,11 +1965,11 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
 
   LivePowerSnapshot snap = getLivePowerSnapshot();
 
-  // Backend Ola EV 4.0 kWh Battery & Weekly Hours Calculation (Req 9: 4kWh in 7h + extra 3h = 10h/wk)
+  // Backend Ola EV 4.0 kWh Battery & Weekly Hours Calculation (counts ONLY actual used extra hours)
   JsonObject evObj = doc.createNestedObject("evEnergy");
   float baseHrs = (_relays[0].onHours > 0.1f) ? _relays[0].onHours : OLA_BASE_CHARGE_HOURS;
   float chargerKw = snap.chargerKw;
-  float extraHrsWeek = (float)_weeklyExtraMinutes / 60.0f;
+  float extraHrsWeek = (float)_weeklyExtraUsedSec / 3600.0f;
   float totalWeekHrs = baseHrs + extraHrsWeek;
   float baseKwh = OLA_BATTERY_KWH;
   float extraKwh = extraHrsWeek * chargerKw;
@@ -1886,8 +1977,8 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   evObj["batteryKwh"] = serialized(String(OLA_BATTERY_KWH, 1));
   evObj["baseChargeHours"] = serialized(String(baseHrs, 1));
   evObj["chargerKw"] = serialized(String(chargerKw, 3));
-  evObj["extraHoursWeek"] = serialized(String(extraHrsWeek, 1));
-  evObj["totalWeekHours"] = serialized(String(totalWeekHrs, 1));
+  evObj["extraHoursWeek"] = serialized(String(extraHrsWeek, 2));
+  evObj["totalWeekHours"] = serialized(String(totalWeekHrs, 2));
   evObj["baseKwh"] = serialized(String(baseKwh, 2));
   evObj["extraKwhWeek"] = serialized(String(extraKwh, 2));
   evObj["totalWeekKwh"] = serialized(String(totalWeekKwh, 2));
@@ -1935,7 +2026,8 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   wq["usedHours"] = serialized(String((float)_sundayChargedSec / 3600.0f, 2));
   wq["quotaHours"] = serialized(String((float)wqSec / 3600.0f, 1));
   wq["overHours"] = serialized(String((float)wOverSec / 3600.0f, 2));
-  doc["wifiTxPowerDbm"] = WIFI_TX_POWER_DBM;
+  doc["wifiRangeLevel"] = _wifiRangeLevel;
+  doc["wifiTxPowerDbm"] = serialized(String(getWifiTxPowerDbm(), 1));
   if (_timeSynced && _targetEndEpoch > 1700000000UL) {
     char targetBuf[28];
     formatLocalDateTime(_targetEndEpoch, _tzOffsetSec, targetBuf, sizeof(targetBuf));
@@ -2007,8 +2099,9 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   analyticsObj["totalCyclesCount"] = an.totalCyclesCount;
   analyticsObj["extraTimeGrantsCount"] = an.extraTimeGrantsCount;
   analyticsObj["extraTimeTotalMinutes"] = an.extraTimeTotalMinutes;
+  analyticsObj["extraTimeUsedSeconds"] = an.extraTimeUsedSec;
   analyticsObj["suspiciousTouchCount"] = an.suspiciousTouchCount;
-  analyticsObj["scheduleFollowed"] = (an.extraTimeGrantsCount == 0);
+  analyticsObj["scheduleFollowed"] = (an.extraTimeUsedSec == 0);
   analyticsObj["lastMonthYear"] = an.lastMonthYear;
   analyticsObj["lastMonthExtraCount"] = an.lastMonthExtraCount;
   analyticsObj["lastMonthExtraMinutes"] = an.lastMonthExtraMinutes;
