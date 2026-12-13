@@ -66,8 +66,15 @@ const App = (() => {
     ntfyTopic: 'cyberrelay_yash_8266_alerts',
     firebaseHost: 'cyber-relay-rtos-default-rtdb.firebaseio.com',
     firebaseAuth: '',
-    vercelUrl: '',
+    vercelUrl: 'https://rtos-esp-8266-relay-management.vercel.app',
+    cloudflareToken: '',
+    notificationChannel: 'inbuilt', // Strictly ONE: 'inbuilt' | 'phone'
+    _onboardingDraftTheme: 'default',
+    _onboardingDraftNotif: 'inbuilt',
+    vercelConnectivityFault: false,
+    vercelHeartbeatRetries: 0,
     _lastVercelTelemetryMs: 0,
+    _lastVercelHeartbeatMs: 0,
 
     // Strict ESP Connection ACK Gate & Cross-Device OTP Hash Map
     espHandshakeAck: false,
@@ -166,8 +173,14 @@ const App = (() => {
       mqttBroker: 'broker.hivemq.com',
       lockdownEnabled: true,
       otaPort500Enabled: true,
+      silentMode: false,
+      powerBankRemainingSec: 7 * 3600,
+      sundayRemainingSec: 0,
       sundayPendingExt: false,
       pendingSundaySec: 0,
+      connectivityFault: false,
+      vercelRetries: 0,
+      routerRetryInSec: 0,
       wifiRangeLevel: 2,
       wifiTxPowerDbm: 2.0
     },
@@ -715,7 +728,13 @@ const App = (() => {
         state.vercelUrl = savedVercel.replace(/\/+$/, '');
       } else if (typeof window !== 'undefined' && window.location && window.location.protocol && window.location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|192\.168\.)/.test(window.location.hostname || '')) {
         state.vercelUrl = window.location.origin.replace(/\/+$/, '');
+      } else {
+        state.vercelUrl = 'https://rtos-esp-8266-relay-management.vercel.app';
       }
+      state.cloudflareToken = localStorage.getItem('cyberrelay_cf_auth_token') || '';
+      const savedNotifCh = localStorage.getItem('cyberrelay_notif_channel');
+      state.notificationChannel = (savedNotifCh === 'phone') ? 'phone' : 'inbuilt';
+      applyNotificationChannelUi();
       if (state.vercelUrl && window.AndroidNative && typeof window.AndroidNative.saveVercelUrl === 'function') {
         window.AndroidNative.saveVercelUrl(state.vercelUrl);
       }
@@ -1261,6 +1280,8 @@ const App = (() => {
     showDashboardView();
     startPolling();
     requestEspAckNow(true);
+    syncDetailsToVercel('AUTH', `Signed in: ${user.username} (${user.role})`);
+    maybePromptFirstLoginOnboarding();
   }
 
   function computeSaltedOtpHash(username, code) {
@@ -1990,6 +2011,10 @@ const App = (() => {
         if (p.wifiSta !== undefined && state.ack) state.ack.wifiConnected = (p.wifiSta === true);
         if (p.sunExt !== undefined) state.system.sundayPendingExt = (p.sunExt === true);
         if (p.sunRem !== undefined) state.system.pendingSundaySec = parseInt(p.sunRem, 10) || 0;
+        if (p.pBank !== undefined) state.system.powerBankRemainingSec = parseInt(p.pBank, 10) || 0;
+        if (p.silent !== undefined) state.system.silentMode = (p.silent === true);
+        if (p.netFault !== undefined) state.system.connectivityFault = (p.netFault === true);
+        if (p.rtrSec !== undefined) state.system.routerRetryInSec = parseInt(p.rtrSec, 10) || 0;
         if (p.txLvl !== undefined) state.system.wifiRangeLevel = Math.max(1, Math.min(10, parseInt(p.txLvl, 10) || 2));
         if (p.txDbm !== undefined) state.system.wifiTxPowerDbm = parseFloat(p.txDbm);
         if (p.wUsed !== undefined || p.wQuota !== undefined) {
@@ -3344,12 +3369,35 @@ const App = (() => {
     state.system.sundayScheduleEnabled = data.sundayScheduleEnabled !== false;
     state.system.sundayPendingExt = data.sundayPendingExt === true;
     state.system.pendingSundaySec = parseInt(data.pendingSundaySec || 0, 10) || 0;
+    if (data.sundayRemainingSec !== undefined) {
+      state.system.sundayRemainingSec = parseInt(data.sundayRemainingSec || 0, 10) || 0;
+    } else if (data.pendingSundaySec !== undefined) {
+      state.system.sundayRemainingSec = parseInt(data.pendingSundaySec || 0, 10) || 0;
+    }
+    if (data.powerBankRemainingSec !== undefined) {
+      state.system.powerBankRemainingSec = parseInt(data.powerBankRemainingSec || 0, 10) || 0;
+    }
+    if (data.silentMode !== undefined) {
+      state.system.silentMode = (data.silentMode === true);
+    }
+    if (data.connectivityFault !== undefined) {
+      state.system.connectivityFault = (data.connectivityFault === true);
+    }
+    if (data.vercelRetries !== undefined) {
+      state.system.vercelRetries = parseInt(data.vercelRetries || 0, 10) || 0;
+    }
+    if (data.routerRetryInSec !== undefined) {
+      state.system.routerRetryInSec = parseInt(data.routerRetryInSec || 0, 10) || 0;
+    }
     state.system.targetEndDateStr = data.targetEndDateStr || 'Pending Sync';
     state.system.isExtraTimeSession = data.isExtraTimeSession === true;
     state.system.scheduleNote = data.scheduleNote || 'Synced';
     state.system.mqttConnected = data.mqttConnected === true;
     if (data.mqttBroker) state.system.mqttBroker = data.mqttBroker;
     if (data.ntfyTopic) state.ntfyTopic = data.ntfyTopic;
+
+    // Auto-sync snapshot & token heartbeat to Vercel Server every ~12s (Req 1 & 2)
+    syncDetailsToVercel();
 
     // 30s Suspicious Activity Siren state
     const prevSiren = state.system.sirenActive;
@@ -3559,19 +3607,59 @@ const App = (() => {
     return `${m}m`;
   }
 
+  function applyNotificationChannelUi() {
+    const ch = (state.notificationChannel === 'phone') ? 'phone' : 'inbuilt';
+    const bIn = document.getElementById('notifModeInbuiltBtn');
+    const bPh = document.getElementById('notifModePhoneBtn');
+    const lbl = document.getElementById('notifActiveModeLabel');
+    const bIcon = document.getElementById('notifBannerIcon');
+    const bTitle = document.getElementById('notifBannerTitle');
+    const bSub = document.getElementById('notifBannerSub');
+    if (bIn) bIn.classList.toggle('active', ch === 'inbuilt');
+    if (bPh) bPh.classList.toggle('active', ch === 'phone');
+    if (lbl) lbl.textContent = (ch === 'phone') ? 'Phone Push Only' : 'Inbuilt App Only';
+    if (bIcon) bIcon.textContent = (ch === 'phone') ? '🔔' : '📲';
+    if (bTitle) bTitle.textContent = (ch === 'phone')
+      ? 'Phone Push Notification Mode Active'
+      : 'Inbuilt App Notification Mode Active';
+    if (bSub) bSub.innerHTML = (ch === 'phone')
+      ? `Alerts route ONLY to your Phone OS &amp; <strong>ntfy.sh/${escapeHtml(state.ntfyTopic)}</strong> (in-app duplicate popups suppressed).`
+      : 'Alerts appear ONLY inside the app notification center &amp; toasts (Phone OS / ntfy push suppressed so there are no duplicates).';
+  }
+
+  function setNotificationChannel(channel, silent = false) {
+    const target = (channel === 'phone') ? 'phone' : 'inbuilt';
+    state.notificationChannel = target;
+    try { localStorage.setItem('cyberrelay_notif_channel', target); } catch (e) {}
+    applyNotificationChannelUi();
+    if (!silent) {
+      toast(
+        target === 'phone'
+          ? 'Notification Mode: Phone Push Only (inbuilt alert duplicates muted)'
+          : 'Notification Mode: Inbuilt App Only (phone push muted)',
+        'success'
+      );
+      syncDetailsToVercel('NOTIF_MODE', `Switched to ${target}`);
+    }
+  }
+
   function pushNotification(icon, title, desc, pushToPhone = true) {
     const time = new Date().toLocaleTimeString();
     notifications.unshift({ icon, title, desc, time });
     if (notifications.length > 50) notifications.pop();
     updateNotifBadge();
 
-    if (pushToPhone) {
-      sendPhonePushNotification(title, desc);
+    // Strictly ONE active notification channel (Req 4): 'phone' OR 'inbuilt'
+    if (state.notificationChannel === 'phone') {
+      if (pushToPhone) sendPhonePushNotification(title, desc, 'high', false);
+    } else {
+      toast(`${icon} ${title}: ${desc}`, 'info', { isNotification: true });
     }
   }
 
-  // Req 4: Send real Push Notification from App to Phone (Android Native + Web Notification + ntfy.sh channel)
-  function sendPhonePushNotification(title, desc, priority = 'high') {
+  // Req 4: Send real Push Notification from App to Phone ONLY when Phone mode is selected
+  function sendPhonePushNotification(title, desc, priority = 'high', forceTest = false) {
+    if (state.notificationChannel !== 'phone' && !forceTest) return;
     // 1. Native Android Notification bridge (active when built with updated MainActivity/WebAppInterface)
     if (window.AndroidNative && typeof window.AndroidNative.showLocalNotification === 'function') {
       try {
@@ -3884,6 +3972,13 @@ const App = (() => {
   // ---------------------------------------------------------------------------
   // CONTROL COMMAND EXECUTION (LOCAL AP & FIREBASE WORLDWIDE)
   // ---------------------------------------------------------------------------
+  function getEffectivePowerBankSec() {
+    const direct = parseInt(state.system.powerBankRemainingSec || 0, 10) || 0;
+    const sun = parseInt(state.system.sundayRemainingSec || state.system.pendingSundaySec || 0, 10) || 0;
+    const extra = parseInt(state.extraBank?.remainingSec || 0, 10) || 0;
+    return Math.max(direct, sun + extra);
+  }
+
   async function handleTriggerClick() {
     if (!state.currentUser) {
       toast('Please sign in first', 'error');
@@ -3898,22 +3993,29 @@ const App = (() => {
     }
 
     const r = getSelectedRelay();
-    // If relay is currently ON (countdown running), clicking turns it OFF!
+    // If relay is currently ON (countdown running), clicking turns it OFF & starts Blue Cooldown!
     if (r.relayActive || r.mode === 'RELAY_ON') {
       await cancelCycle();
       return;
     }
 
     const hasExtraBank = !!(state.extraBank && (state.extraBank.remainingSec || 0) > 0);
-    if (hasExtraBank) {
-      await startExtraTimeBank();
-      return;
-    }
+    const totalBankSec = getEffectivePowerBankSec();
+    const sundayBankSec = Math.max(parseInt(state.system.sundayRemainingSec || state.system.pendingSundaySec || 0, 10) || 0, Math.max(0, totalBankSec - (state.extraBank?.remainingSec || 0)));
     if (r.mode === 'LOCKOUT') {
+      if (hasExtraBank && sundayBankSec <= 0) {
+        await startExtraTimeBank();
+        return;
+      }
+      if (totalBankSec > 0) {
+        toast(`Drawing remaining ${formatDuration(totalBankSec)} from Sunday Power Bank (7.0h setting unchanged)...`, 'info');
+        await restartCycle();
+        return;
+      }
       vibrate(120);
       const remStr = formatDuration(r.lockoutRemainingSec || state.system.lockoutRemainingSec || 0);
       const hint = state.currentUser.role === 'admin'
-        ? `Cooldown active (${remStr} left) — Use 'Bypass Lockout' or grant Extra Time.`
+        ? `Cooldown active (${remStr} left) — 0m Power Bank left. Use 'Bypass Lockout' or grant Extra Time.`
         : `Cooldown active (${remStr} left) — Ask Admin Yash_Gajjar for Extra Time.`;
       toast(hint, 'info');
       return;
@@ -3983,9 +4085,14 @@ const App = (() => {
     }
     const r = getSelectedRelay();
     const hasExtraBank = !!(state.extraBank && (state.extraBank.remainingSec || 0) > 0);
+    const totalBankSec = getEffectivePowerBankSec();
     if (!r.relayActive && r.mode === 'LOCKOUT') {
-      if (hasExtraBank) {
+      if (hasExtraBank && (totalBankSec <= (state.extraBank?.remainingSec || 0))) {
         await startExtraTimeBank();
+        return;
+      }
+      if (totalBankSec > 0) {
+        await restartCycle();
         return;
       }
       if (state.currentUser.role === 'admin') {
@@ -4758,12 +4865,14 @@ const App = (() => {
     const aInput = document.getElementById('cfgFirebaseAuth');
     const eInput = document.getElementById('cfgEspHost');
     const vInput = document.getElementById('cfgVercelUrl');
+    const cfInput = document.getElementById('cfgCloudflareToken');
     if (pSel) pSel.value = state.cloudProvider || 'mqtt';
     if (mInput) mInput.value = state.mqttTopicPrefix || 'cyberrelay/yash_gajjar_8266';
     if (hInput) hInput.value = state.firebaseHost;
     if (aInput) aInput.value = state.firebaseAuth;
     if (eInput) eInput.value = state.espHost;
     if (vInput) vInput.value = state.vercelUrl || '';
+    if (cfInput) cfInput.value = state.cloudflareToken || '';
     if (m) m.classList.remove('hidden');
   }
 
@@ -4779,14 +4888,17 @@ const App = (() => {
     const auth = (document.getElementById('cfgFirebaseAuth')?.value || '').trim();
     const espHost = (document.getElementById('cfgEspHost')?.value || '').trim();
     const vercelUrl = (document.getElementById('cfgVercelUrl')?.value || '').trim().replace(/\/+$/, '');
+    const cfToken = (document.getElementById('cfgCloudflareToken')?.value || '').trim();
     if (espHost) {
       state.espHost = espHost;
       localStorage.setItem('cyberrelay_esp_host', espHost);
     }
-    state.vercelUrl = vercelUrl;
-    localStorage.setItem('cyberrelay_vercel_url', vercelUrl);
+    state.vercelUrl = vercelUrl || 'https://rtos-esp-8266-relay-management.vercel.app';
+    state.cloudflareToken = cfToken;
+    localStorage.setItem('cyberrelay_vercel_url', state.vercelUrl);
+    localStorage.setItem('cyberrelay_cf_auth_token', state.cloudflareToken);
     if (window.AndroidNative && typeof window.AndroidNative.saveVercelUrl === 'function') {
-      try { window.AndroidNative.saveVercelUrl(vercelUrl); } catch (e) {}
+      try { window.AndroidNative.saveVercelUrl(state.vercelUrl); } catch (e) {}
     }
     state.cloudProvider = provider;
     state.mqttTopicPrefix = mqttTopic || 'cyberrelay/yash_gajjar_8266';
@@ -4801,7 +4913,8 @@ const App = (() => {
       disconnectMqttCloud();
       connectMqttCloud();
     }
-    toast('Cloud & Network settings saved!', 'success');
+    toast('Cloud, Vercel & Cloudflare Token saved!', 'success');
+    sendVercelHeartbeatToken(2);
   }
 
   async function testCloudConnection() {
@@ -4909,20 +5022,251 @@ const App = (() => {
       }
     }
 
+  function getCfHeaders(extra = {}) {
+    const headers = { 'Content-Type': 'application/json', ...extra };
+    const tok = (state.cloudflareToken || '').trim();
+    if (tok) {
+      if (tok.includes(':') && !tok.startsWith('eyJ')) {
+        const idx = tok.indexOf(':');
+        headers['CF-Access-Client-Id'] = tok.slice(0, idx).trim();
+        headers['CF-Access-Client-Secret'] = tok.slice(idx + 1).trim();
+      } else {
+        headers['Authorization'] = `Bearer ${tok}`;
+      }
+      headers['X-CyberRelay-Token'] = tok;
+    }
+    return headers;
+  }
+
+  // Req 1: Send token to Vercel Server & verify echoed token (3 retries before reporting fault + 1h router recovery)
+  async function sendVercelHeartbeatToken(maxRetries = 3) {
+    const base = (state.vercelUrl || '').trim().replace(/\/+$/, '');
+    if (!base || navigator.onLine === false) return false;
+    const token = `AV_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      state.vercelHeartbeatRetries = attempt - 1;
+      try {
+        const res = await fetch(`${base}/api/heartbeat`, {
+          method: 'POST',
+          headers: getCfHeaders(),
+          body: JSON.stringify({
+            token,
+            deviceId: state.deviceName || 'AetherVolt-Core-8266',
+            rssi: state.wifiRssi || 0,
+            uptimeSec: state.system.uptimeSeconds || 0,
+            source: state.connectionMode === 'cloud' ? 'APP_CLOUD_ECHO' : 'APP_AP_ECHO'
+          }),
+          signal: AbortSignal.timeout(4500)
+        });
+        if (res.ok) {
+          const j = await res.json();
+          if (j && j.echoToken === token) {
+            state.vercelConnectivityFault = Boolean(j.connectivityIssue && state.system.connectivityFault);
+            state.vercelHeartbeatRetries = 0;
+            state._lastVercelHeartbeatMs = Date.now();
+            return true;
+          }
+        }
+      } catch (e) {}
+    }
+    state.vercelConnectivityFault = true;
+    state.vercelHeartbeatRetries = maxRetries;
+    try {
+      await fetch(`${base}/api/heartbeat`, {
+        method: 'POST',
+        headers: getCfHeaders(),
+        body: JSON.stringify({
+          token,
+          faultStrikes: maxRetries,
+          connectivityIssue: true,
+          deviceId: state.deviceName || 'AetherVolt-Core-8266',
+          source: 'APP_ECHO_FAULT'
+        }),
+        signal: AbortSignal.timeout(3500)
+      });
+    } catch (ignored) {}
+    logConsole('ERR', `Vercel token-echo failed after ${maxRetries} retries — connectivity issue flagged (1h router loop).`);
+    return false;
+  }
+
+  // Req 2: Persist telemetry & audit details to Vercel Server for live Apple Glassy Prism Dashboard
+  async function syncDetailsToVercel(eventTag = '', eventDetail = '') {
+    const base = (state.vercelUrl || '').trim().replace(/\/+$/, '');
+    if (!base || navigator.onLine === false) return;
+    const now = Date.now();
+    if (!eventTag && (now - (state._lastVercelTelemetryMs || 0)) < 12000) return;
+    state._lastVercelTelemetryMs = now;
+
+    if ((now - (state._lastVercelHeartbeatMs || 0)) >= 90000) {
+      sendVercelHeartbeatToken(3).catch(() => {});
+    }
+
+    const payload = {
+      source: state.connectionMode === 'cloud' ? 'CLOUD_MQTT' : 'LOCAL_AP',
+      espOnline: isEspAckReady(),
+      actor: state.currentUser ? state.currentUser.username : 'System',
+      eventTag: eventTag || undefined,
+      eventDetail: eventDetail || undefined,
+      telemetry: {
+        deviceId: state.deviceName || 'AetherVolt-Core-8266',
+        mode: state.system.mode,
+        relayActive: !!state.system.relayActive,
+        silentMode: !!state.system.silentMode,
+        onRemainingSec: state.system.onRemainingSec || 0,
+        lockoutRemainingSec: state.system.lockoutRemainingSec || 0,
+        powerBankRemainingSec: getEffectivePowerBankSec(),
+        sundayRemainingSec: state.system.sundayRemainingSec || 0,
+        onHoursSetting: parseFloat(state.config.onHours || 7.0),
+        extraTimeRemainingSec: state.extraBank?.remainingSec || 0,
+        weeklyUsedHours: Number(state.weeklyQuota?.usedHours || 0),
+        weeklyQuotaHours: Number(state.weeklyQuota?.quotaHours || 7.0),
+        wifiRssi: state.wifiRssi || -52,
+        wifiRangeLevel: state.system.wifiRangeLevel || 2,
+        wifiTxPowerDbm: state.system.wifiTxPowerDbm || 2.0,
+        uptimeSeconds: state.system.uptimeSeconds || 0,
+        currentDateStr: state.system.currentDateStr || '',
+        powerMetrics: state.powerMetrics || {},
+        espPower: state.espPower || {},
+        connectivityFault: !!(state.system.connectivityFault || state.vercelConnectivityFault),
+        routerRetryInSec: state.system.routerRetryInSec || 0
+      }
+    };
+
+    try {
+      await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: getCfHeaders(),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(4500)
+      });
+    } catch (e) {}
+  }
+
   async function testVercelConnection() {
     const u = (document.getElementById('cfgVercelUrl')?.value || state.vercelUrl || '').trim().replace(/\/+$/, '');
     if (!u) { toast('Enter Vercel Cloud Server URL first', 'error'); return; }
-    toast('Testing Vercel backend health...', 'info');
+    toast('Testing Vercel token echo & telemetry sync...', 'info');
     try {
-      const res = await fetch(`${u}/api/health`);
-      if (res.ok) {
-        toast('Vercel Server ONLINE (HTTP 200)!', 'success');
+      const okEcho = await sendVercelHeartbeatToken(3);
+      await syncDetailsToVercel('DIAG_TEST', 'Manual Vercel sync verified');
+      const res = await fetch(`${u}/api/health`, { headers: getCfHeaders(), signal: AbortSignal.timeout(4500) });
+      if (res.ok && okEcho) {
+        toast('Vercel Server & Token Echo ONLINE (HTTP 200)!', 'success');
+      } else if (res.ok) {
+        toast('Vercel Health OK, token echo check flagged retry warning.', 'warning');
       } else {
         toast(`Vercel returned HTTP ${res.status}`, 'error');
       }
     } catch (e) {
       toast('Vercel unreachable: ' + e.message, 'error');
     }
+  }
+
+  // Req 7: Direct Restart ESP8266 Button in Diagnostics Bar (Restart only, NOT shutdown)
+  async function restartEspDevice() {
+    if (!state.currentUser) {
+      toast('Please sign in first', 'error');
+      return;
+    }
+    if (state.currentUser.role === 'guest_analytics') {
+      toast('Access Denied: Guest accounts cannot reboot hardware', 'error');
+      return;
+    }
+    if (!confirm('Restart ESP8266 now? Settings, timers, and Sunday Power Bank are safely preserved in EEPROM/Flash.')) {
+      return;
+    }
+    vibrate([60, 40, 80]);
+    toast('Sending ESP8266 Reboot command...', 'warning');
+    syncDetailsToVercel('ESP_REBOOT', `Reboot requested by ${state.currentUser.username}`);
+    await executeControlCommand('restart_esp', {
+      requestedBy: state.currentUser.username,
+      relayId: state.selectedRelayId || 1
+    });
+    logConsole('CMD', 'ESP8266 Restart triggered from Diagnostics Bar.');
+  }
+
+  // Req 9: Silent Mode Button (stops active buzzer immediately & toggles D8 hardware mute)
+  async function toggleSilentMode() {
+    if (!state.currentUser) {
+      toast('Please sign in first', 'error');
+      return;
+    }
+    if (state.currentUser.role === 'guest_analytics') {
+      toast('Access Denied: Guest accounts are read-only', 'error');
+      return;
+    }
+    const nextSilent = !state.system.silentMode;
+    state.system.silentMode = nextSilent;
+    state.system.sirenActive = false;
+    updateUI();
+    vibrate(40);
+    toast(nextSilent ? '🔕 Silent Mode ON — Buzzer stopped & muted' : '🔔 Silent Mode OFF — Hardware buzzer active', 'info');
+    syncDetailsToVercel('SILENT_MODE', nextSilent ? 'Buzzer muted (Silent Mode ON)' : 'Buzzer unmuted');
+    await executeControlCommand('set_silent_mode', {
+      silent: nextSilent,
+      requestedBy: state.currentUser.username,
+      relayId: state.selectedRelayId || 1
+    });
+  }
+
+  // Req 8: First Sign-In Theme + Single Notification Channel + Cloudflare Auth Token Prompt
+  function maybePromptFirstLoginOnboarding() {
+    try {
+      if (localStorage.getItem('cyberrelay_onboarding_done') === '1') return;
+      state._onboardingDraftTheme = (state.theme === 'light') ? 'light' : 'default';
+      state._onboardingDraftNotif = (state.notificationChannel === 'phone') ? 'phone' : 'inbuilt';
+      const cfInp = document.getElementById('onboardCfTokenInput');
+      if (cfInp) cfInp.value = state.cloudflareToken || '';
+      previewOnboardingTheme(state._onboardingDraftTheme, true);
+      previewOnboardingNotif(state._onboardingDraftNotif);
+      const modal = document.getElementById('firstLoginOnboardingModal');
+      if (modal) modal.classList.remove('hidden');
+    } catch (e) {}
+  }
+
+  function closeFirstLoginOnboarding() {
+    const modal = document.getElementById('firstLoginOnboardingModal');
+    if (modal) modal.classList.add('hidden');
+    try { localStorage.setItem('cyberrelay_onboarding_done', '1'); } catch (e) {}
+  }
+
+  function previewOnboardingTheme(themeKey, skipSave) {
+    const t = (themeKey === 'light') ? 'light' : 'default';
+    state._onboardingDraftTheme = t;
+    const bD = document.getElementById('onboardThemeDarkBtn');
+    const bL = document.getElementById('onboardThemeLightBtn');
+    if (bD) bD.classList.toggle('active', t === 'default');
+    if (bL) bL.classList.toggle('active', t === 'light');
+    applyTheme(t);
+    if (!skipSave) {
+      try { localStorage.setItem('cyberrelay_theme', t); } catch (e) {}
+    }
+  }
+
+  function previewOnboardingNotif(ch) {
+    const c = (ch === 'phone') ? 'phone' : 'inbuilt';
+    state._onboardingDraftNotif = c;
+    const bI = document.getElementById('onboardNotifInbuiltBtn');
+    const bP = document.getElementById('onboardNotifPhoneBtn');
+    if (bI) bI.classList.toggle('active', c === 'inbuilt');
+    if (bP) bP.classList.toggle('active', c === 'phone');
+  }
+
+  function saveFirstLoginOnboarding() {
+    const cfTok = (document.getElementById('onboardCfTokenInput')?.value || '').trim();
+    const t = state._onboardingDraftTheme || 'default';
+    const n = state._onboardingDraftNotif || 'inbuilt';
+    applyTheme(t);
+    try { localStorage.setItem('cyberrelay_theme', t); } catch (e) {}
+    setNotificationChannel(n, true);
+    state.cloudflareToken = cfTok;
+    try {
+      localStorage.setItem('cyberrelay_cf_auth_token', cfTok);
+      localStorage.setItem('cyberrelay_onboarding_done', '1');
+    } catch (e) {}
+    closeFirstLoginOnboarding();
+    toast(`Preferences saved (${t === 'light' ? 'White Light' : 'Glassy Dark'} • ${n === 'phone' ? 'Phone Only' : 'Inbuilt Only'})!`, 'success');
+    syncDetailsToVercel('ONBOARDING', `Theme=${t}, Notif=${n}, CFToken=${cfTok ? 'SET' : 'NONE'}`);
   }
 
   async function submitAutoSchedule(enabled, day, hour, minute, stopHour, stopMin, viaQuick = false, startEpoch = 0, endEpoch = 0) {
@@ -6502,9 +6846,16 @@ const App = (() => {
     }
     if (wqSub) {
       const leftH = Math.max(0, quotaH - usedH);
+      const bankH = getEffectivePowerBankSec() / 3600.0;
+      const cfgH = parseFloat(state.config?.onHours || 7.0);
       wqSub.textContent = isOver
-        ? `🔴 OVER USAGE ACTIVE: Exceeded weekly ${quotaH.toFixed(1)}h budget by +${overH.toFixed(2)} hrs!`
-        : `${leftH.toFixed(2)} hrs left this week — usable on any day (Sun–Sat). Exceeding 7h switches bar RED.`;
+        ? `🔴 OVER USAGE ACTIVE: Exceeded weekly ${quotaH.toFixed(1)}h budget by +${overH.toFixed(2)} hrs! (Power Bank: ${bankH.toFixed(2)}h)`
+        : `${leftH.toFixed(2)} hrs left this week (${bankH.toFixed(2)}h Power Bank ready; ${cfgH.toFixed(1)}h setting kept intact).`;
+    }
+    const pbBadge = document.getElementById('powerBankStatusBadge');
+    if (pbBadge) {
+      const bankH = getEffectivePowerBankSec() / 3600.0;
+      pbBadge.textContent = `🔋 Bank: ${bankH.toFixed(2)}h`;
     }
   }
 
@@ -6569,6 +6920,14 @@ const App = (() => {
     if (wdtMeta) {
       const w = state.watchdog || {};
       wdtMeta.textContent = `Feeds: ${w.feeds || 0} • Rec: ${w.recoveries || 0} • Reset: ${w.resetReason || 'PowerOn'}`;
+    }
+    const diagConn = document.getElementById('diagConnectivityNotice');
+    if (diagConn) {
+      const hasFault = !!(state.system.connectivityFault || state.vercelConnectivityFault);
+      const rSec = parseInt(state.system.routerRetryInSec || 0, 10) || 0;
+      diagConn.textContent = hasFault
+        ? `⚠️ Vercel Token Echo LOST (${state.system.vercelRetries || state.vercelHeartbeatRetries || 3}x failed) — 1h Router Re-establish in ${formatDuration(rSec || 3600)}`
+        : '✅ Vercel Cloud Heartbeat Token Echo OK (3-retry watchdog • 1h router auto-recovery armed).';
     }
     updateDynamicLiquidIsland();
   }
@@ -7056,13 +7415,19 @@ const App = (() => {
         if (clockEl) clockEl.classList.remove('clock-blue', 'clock-cyan');
       }
     } else if (mode === 'LOCKOUT') {
-      // User Requirement: Days countdown timer (blue color)
+      // User Requirement: Blue Cooldown Timer after partial or full charge, preserving remaining Power Bank
       total = r.totalLockoutSec || state.system.totalLockoutSec || (state.config.lockoutDays * 86400) || 1;
       rem = remLock;
       if (rem > total) total = rem;
       strokeColor = 'url(#blueGlow)';
-      if (countLabel) countLabel.textContent = `DAYS COOLDOWN TIMER (BLUE)`;
-      if (countSub) countSub.textContent = 'Schedule locked until target completes. Wait for 00:00:00 before starting.';
+      const remBankSec = getEffectivePowerBankSec();
+      const cfgOnH = parseFloat(r.onHours || state.config.onHours || 7.0).toFixed(1);
+      if (countLabel) countLabel.textContent = 'BLUE COOLDOWN COUNTDOWN';
+      if (countSub) {
+        countSub.textContent = remBankSec > 60
+          ? `Blue Cooldown running • Power Bank has ${formatDuration(remBankSec)} left (${cfgOnH}h setting kept). Tap below to draw.`
+          : 'Blue Cooldown running until Sunday 00:00. Wait for 00:00:00 or use Admin Extra Time.';
+      }
       if (bulbEl) bulbEl.classList.add('bulb-cooldown');
       if (clockEl) {
         clockEl.classList.remove('clock-cyan');
@@ -7265,6 +7630,27 @@ const App = (() => {
       }
     }
 
+    const isSilent = !!state.system.silentMode;
+    const btnSilentCtrl = document.getElementById('btnSilentModeToggle');
+    const txtSilentCtrl = document.getElementById('silentModeBtnText');
+    const btnSilentSet = document.getElementById('btnSettingsSilentToggle');
+    const txtSilentSet = document.getElementById('settingsSilentBtnText');
+    const bBadge = document.getElementById('buzzerStatusBadge');
+    if (btnSilentCtrl) {
+      btnSilentCtrl.className = 'glass-button ' + (isSilent ? 'btn-silent-active' : 'btn-secondary');
+      if (txtSilentCtrl) txtSilentCtrl.textContent = isSilent ? '🔕 Silent Mode: ON' : '🔔 Silent Mode: OFF';
+    }
+    if (btnSilentSet) {
+      btnSilentSet.className = 'glass-button ' + (isSilent ? 'btn-silent-active' : 'btn-warning');
+      if (txtSilentSet) txtSilentSet.textContent = isSilent ? '🔊 Disable Silent Mode (Unmute Buzzer)' : '🔕 Enable Silent Mode (Stop Buzzer)';
+    }
+    if (bBadge) {
+      bBadge.textContent = isSilent ? '🔇 SILENT MUTED' : 'BUZZER ON D8';
+      bBadge.className = 'state-badge ' + (isSilent ? 'badge-lockout' : 'badge-active');
+    }
+
+    const effectiveBankSec = getEffectivePowerBankSec();
+
     // Single Primary Start / Stop Button
     if (btnTrigger) {
       btnTrigger.style.display = 'inline-flex';
@@ -7276,10 +7662,14 @@ const App = (() => {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-danger';
         if (trgText) trgText.textContent = '🛑 TURN OFF RELAY';
-      } else if (hasExtraBank) {
+      } else if (hasExtraBank && effectiveBankSec <= (state.extraBank?.remainingSec || 0)) {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-green-start';
         if (trgText) trgText.textContent = '⚡ Start Extra Time';
+      } else if (isLockout && effectiveBankSec > 60) {
+        btnTrigger.disabled = false;
+        btnTrigger.className = 'glass-button btn-green-start';
+        if (trgText) trgText.textContent = `🔋 Use Power Bank (${formatDuration(effectiveBankSec)} left)`;
       } else if (isLockout) {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-cooldown-info';
@@ -7548,7 +7938,10 @@ const App = (() => {
       .replace(/'/g, '&#039;');
   }
 
-  function toast(message, type = 'info') {
+  function toast(message, type = 'info', opts = {}) {
+    if (opts && opts.isNotification && state.notificationChannel === 'phone') {
+      return;
+    }
     const container = document.getElementById('toastContainer');
     if (!container) return;
     const el = document.createElement('div');
@@ -7692,6 +8085,15 @@ const App = (() => {
     generateAccountQrCode,
     copyAccountQrToken,
     downloadAccountQr,
+    setNotificationChannel,
+    restartEspDevice,
+    toggleSilentMode,
+    sendVercelHeartbeatToken,
+    syncDetailsToVercel,
+    closeFirstLoginOnboarding,
+    previewOnboardingTheme,
+    previewOnboardingNotif,
+    saveFirstLoginOnboarding,
     // Live Console
     setConsoleFilter,
     toggleConsoleStreaming,

@@ -4,7 +4,7 @@
   "lockedUntilNewLtsRelease": true,
   "immutable": true,
   "file": "CyberRelay-LTS-v4.0.0.bin",
-  "bytes": 472912,
-  "sha256": "fa8b5c2c035e9d65d17f67481ada9722be462ee5fe6b4f8a3560768a84272bb8",
+  "bytes": 477392,
+  "sha256": "16072f47a58aa72910f4101ffa0225d8668c9f307d0ff26779df2acba40790c7",
   "notes": "Final locked golden LTS firmware (v4.0.0-LTS) for Vercel hosting & emergency rollback recovery. 16-part incremental builds are hosted only on GitHub."
 }

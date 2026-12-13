@@ -61,7 +61,7 @@
 #define OTA_PORT                  500      // Dedicated OTA Updater HTTP Port (:500)
 #define ARDUINO_OTA_PORT          8266     // Dedicated ArduinoIDE OTA Port (avoids TCP 500 port collision)
 #define OTA_PORT_500_DEFAULT      true     // Default state persisted in Flash (/settings.json)
-#define EEPROM_BACKUP_MAGIC       0xA7E95304UL // Dedicated EEPROM (0x3FB000) NV partition signature
+#define EEPROM_BACKUP_MAGIC       0xA7E95305UL // Dedicated EEPROM (0x3FB000) NV partition signature
 #define DEVICE_NAME               "AetherVolt-Core-8266"
 #define WIFI_RANGE_MIN_LEVEL      1        // Level 1 = ~1 dBm (Very Small Area, 1-2m)
 #define WIFI_RANGE_MAX_LEVEL      10       // Level 10 = 20.5 dBm (Maximum Whole-Home Range)
@@ -166,6 +166,11 @@
 #define MQTT_BROKER_PORT          1883
 #define MQTT_TOPIC_PREFIX         "cyberrelay/yash_gajjar_8266"
 #define MQTT_SYNC_INTERVAL_MS     3000
+
+// Vercel Watchdog Connectivity Token Echo + 1-Hour Router Recovery
+#define VERCEL_SERVER_HOST        "rtos-esp-8266-relay-management.vercel.app"
+#define VERCEL_HEARTBEAT_INTERVAL_MS 120000UL // Probe Vercel every 2 minutes
+#define ROUTER_RECONNECT_INTERVAL_MS 3600000UL // Force router re-association every 1 hour if connectivity lost
 
 // Multi-Phone Push Alert Channel (ntfy.sh) for suspicious activity alerts
 #define NTFY_ALERT_HOST           "ntfy.sh"

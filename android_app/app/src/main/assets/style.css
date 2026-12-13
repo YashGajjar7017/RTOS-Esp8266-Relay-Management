@@ -5060,34 +5060,59 @@ body.theme-hacker .glass-button:not(.btn-danger):not(.btn-warning):not(.state-co
 }
 
 body.theme-light {
-  background: #f4f7fb !important;
+  background: linear-gradient(145deg, #f8fafc 0%, #eef2ff 50%, #ecfeff 100%) !important;
   --bg-deep: #f4f7fb;
-  --bg-surface: #ffffff;
-  --bg-card: #ffffff;
+  --bg-surface: rgba(255, 255, 255, 0.94);
+  --bg-card: rgba(255, 255, 255, 0.90);
   --bg-card-hover: #f8fafc;
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
-  --border-subtle: rgba(15, 23, 42, 0.12);
+  --text-muted: #475569;
+  --border-subtle: rgba(15, 23, 42, 0.14);
 }
 
 body.theme-light .ambient-glow {
-  opacity: 0.06;
+  opacity: 0.08;
 }
 
 body.theme-light .glass-card,
 body.theme-light .login-card,
 body.theme-light .app-sidebar,
 body.theme-light .modal-card {
-  background: #ffffff !important;
+  background: rgba(255, 255, 255, 0.94) !important;
   border: 1px solid rgba(15, 23, 42, 0.12) !important;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08) !important;
+  box-shadow:
+    0 14px 36px rgba(15, 23, 42, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
   color: #0f172a !important;
 }
 
-body.theme-light .main-top-bar {
+body.theme-light .main-top-bar,
+body.theme-light .sidebar-header,
+body.theme-light .modal-header {
   background: rgba(255, 255, 255, 0.96) !important;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.10) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+  color: #0f172a !important;
+}
+
+body.theme-light .brand-text,
+body.theme-light .top-bar-title,
+body.theme-light .card-title-group h2,
+body.theme-light .metric-num,
+body.theme-light .ola-stat-val,
+body.theme-light .user-name,
+body.theme-light .relay-title {
+  color: #0f172a !important;
+}
+
+body.theme-light .eyebrow,
+body.theme-light .card-subtext,
+body.theme-light .metric-label,
+body.theme-light .hw-label,
+body.theme-light .hw-sub,
+body.theme-light .field-hint,
+body.theme-light .modal-subtitle {
+  color: #475569 !important;
 }
 
 body.theme-light .hw-tile,
@@ -5101,10 +5126,48 @@ body.theme-light .sidebar-user-box,
 body.theme-light .relay-card-item,
 body.theme-light .extend-timer-panel,
 body.theme-light .dual-start-banner,
-body.theme-light .ola-formula-banner {
-  background: #f1f5f9 !important;
-  border-color: rgba(15, 23, 42, 0.12) !important;
+body.theme-light .ola-formula-banner,
+body.theme-light .weekly-quota-box,
+body.theme-light .qp-pill,
+body.theme-light .ack-step-card,
+body.theme-light .console-key-banner,
+body.theme-light .cloud-target-box,
+body.theme-light .ota-card,
+body.theme-light .user-card,
+body.theme-light .cs-item,
+body.theme-light .notif-channel-selector {
+  background: rgba(241, 245, 249, 0.92) !important;
+  border: 1px solid rgba(15, 23, 42, 0.13) !important;
   color: #0f172a !important;
+}
+
+body.theme-light .qp-pill strong,
+body.theme-light .cs-item strong,
+body.theme-light .key-banner-title,
+body.theme-light .weekly-quota-head span {
+  color: #0f172a !important;
+}
+
+body.theme-light .weekly-quota-sub,
+body.theme-light .key-banner-sub,
+body.theme-light .qp-pill span {
+  color: #475569 !important;
+}
+
+body.theme-light .quota-badge:not(.is-over-usage),
+body.theme-light .info-badge,
+body.theme-light .status-pill {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.15) !important;
+}
+
+body.theme-light .system-logs-container,
+body.theme-light .cloud-log-terminal,
+body.theme-light .serial-terminal {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.16) !important;
 }
 
 body.theme-light .radial-bg {
@@ -5113,6 +5176,10 @@ body.theme-light .radial-bg {
 
 body.theme-light .digital-clock {
   color: #0f172a;
+}
+
+body.theme-light .digital-clock .clock-unit {
+  color: #475569 !important;
 }
 
 /* Keep Blue Cooldown & Green Start identical in meaning & hue on white */
@@ -5150,8 +5217,22 @@ body.theme-light .btn-extend-chip,
 body.theme-light .btn-toggle-sidebar,
 body.theme-light .nav-item,
 body.theme-light .relay-tab-btn,
-body.theme-light .btn-dark-white-toggle {
+body.theme-light .btn-dark-white-toggle,
+body.theme-light .wifi-chip-btn:not(.active),
+body.theme-light .mode-seg-btn:not(.active) {
   background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+}
+
+body.theme-light .nav-item.active {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(16, 185, 129, 0.14)) !important;
+  color: #0369a1 !important;
+  border-color: rgba(14, 165, 233, 0.45) !important;
+}
+
+body.theme-light .liquid-dynamic-pill {
+  background: rgba(255, 255, 255, 0.92) !important;
   color: #0f172a !important;
   border-color: rgba(15, 23, 42, 0.16) !important;
 }
@@ -5750,6 +5831,59 @@ body.theme-light .compact-sched-box {
 body.theme-light .sched-field input[type="time"] {
   background: #ffffff;
   color: #0f172a;
+}
+
+.mode-segment-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.mode-seg-btn {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mode-seg-btn.active {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.25), rgba(59, 130, 246, 0.25));
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.25);
+}
+
+body.theme-light .mode-segment-group {
+  background: #e2e8f0;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+body.theme-light .mode-seg-btn.active {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff !important;
+  border-color: #0369a1;
+}
+
+.btn-silent-active {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(239, 68, 68, 0.24)) !important;
+  border-color: rgba(245, 158, 11, 0.7) !important;
+  color: #fde68a !important;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+}
+
+body.theme-light .btn-silent-active {
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #92400e !important;
+  border-color: rgba(217, 119, 6, 0.65) !important;
 }
 
 @media (max-width: 720px) {

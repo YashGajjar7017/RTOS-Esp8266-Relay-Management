@@ -825,12 +825,18 @@
                 </svg>
                 <span>Bypass Lockout (Admin Only)</span>
               </button>
+              <button id="btnSilentModeToggle" class="glass-button btn-secondary" type="button"
+                onclick="App.toggleSilentMode()"
+                title="Stop hardware buzzer immediately and toggle Silent Mode">
+                <span id="silentModeBtnText">🔔 Silent Mode: OFF</span>
+              </button>
             </div>
 
-            <!-- WEEKLY 7.0h FLEXIBLE QUOTA BAR + RED OVER-USAGE INDICATOR (Req 5 & 6) -->
+            <!-- WEEKLY 7.0h FLEXIBLE QUOTA BAR + SUNDAY POWER BANK + RED OVER-USAGE INDICATOR (Req 5 & 6) -->
             <div id="weeklyQuotaBox" class="weekly-quota-box">
               <div class="weekly-quota-head">
-                <span>📊 Weekly Budget (Any Day • Over-Usage Allowed)</span>
+                <span>📊 Weekly Budget &amp; Sunday Power Bank</span>
+                <strong id="powerBankStatusBadge" class="quota-badge" style="margin-left:auto; margin-right:6px;">🔋 Bank: 7.00h</strong>
                 <strong id="weeklyQuotaStatusBadge" class="quota-badge">0.00 / 7.0 hrs</strong>
               </div>
               <div class="weekly-quota-track">
@@ -1731,6 +1737,12 @@
                   Firebase Ping</button>
                 <button type="button" class="glass-button btn-warning" onclick="App.openCloudConfigModal()">Network
                   Settings</button>
+                <button type="button" id="btnDiagRestartEsp" class="glass-button btn-danger"
+                  onclick="App.restartEspDevice()"
+                  title="Restart ESP8266 immediately via Cloud MQTT or Local AP (not shutdown)">🔄 Restart ESP8266</button>
+              </div>
+              <div id="diagConnectivityNotice" class="field-hint" style="margin-top:8px;">
+                Vercel Cloud Heartbeat Token Echo: Monitoring (3-retry watchdog &bull; 1h router recovery).
               </div>
             </div>
           </div>
@@ -1767,15 +1779,18 @@
                 <p class="card-subtext">Audible feedback sounds on D8 whenever any relay switches ON (double beep) or
                   OFF (single long tone).</p>
               </div>
-              <span class="state-badge badge-active">BUZZER ON D8</span>
+              <span class="state-badge badge-active" id="buzzerStatusBadge">BUZZER ON D8</span>
             </div>
 
-            <div style="display: flex; gap: 10px; align-items: center; margin-top: 12px;">
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px;">
+              <button type="button" id="btnSettingsSilentToggle" class="glass-button btn-warning"
+                onclick="App.toggleSilentMode()">
+                <span id="settingsSilentBtnText">🔕 Enable Silent Mode (Stop Buzzer)</span>
+              </button>
               <button type="button" class="glass-button btn-secondary" onclick="App.testBuzzerSound()">
                 <span>🔊 Test Buzzer Sound</span>
               </button>
-              <span style="font-size: 0.75rem; color: var(--text-muted);">Plays immediate acoustic chime for hardware
-                verification.</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">Silent Mode stops the buzzer immediately and mutes D8 hardware chimes until disabled.</span>
             </div>
           </div>
 
@@ -2424,9 +2439,15 @@
 
           <div class="form-group">
             <label for="cfgVercelUrl">Vercel Cloud Server URL (Auth &amp; Telemetry API)</label>
-            <input type="url" id="cfgVercelUrl" placeholder="https://your-cyberrelay.vercel.app">
-            <span class="field-hint">Saves logins, registered accounts, and telemetry on your Vercel serverless
+            <input type="url" id="cfgVercelUrl" placeholder="https://rtos-esp-8266-relay-management.vercel.app">
+            <span class="field-hint">Saves logins, registered accounts, heartbeat echoes, and telemetry on your Vercel serverless
               backend.</span>
+          </div>
+
+          <div class="form-group">
+            <label for="cfgCloudflareToken">Cloudflare Auth Token / Tunnel Secret</label>
+            <input type="password" id="cfgCloudflareToken" placeholder="Optional CF Access / Bearer Token (stored locally)">
+            <span class="field-hint">Stored securely in your app so every Vercel &amp; Cloudflare proxy request authenticates automatically (supports <code>token</code> or <code>clientId:clientSecret</code>).</span>
           </div>
 
           <div class="test-conn-row">
@@ -2677,12 +2698,23 @@
       </div>
 
       <div class="modal-body">
-        <div class="console-key-banner" style="margin-top: 0; margin-bottom: 10px;">
-          <div class="key-banner-icon">📲</div>
+        <div class="notif-channel-selector" style="margin-bottom: 12px;">
+          <div style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">
+            Notification Delivery Mode (Active: <span id="notifActiveModeLabel">Inbuilt App Only</span> — Strictly One Channel)
+          </div>
+          <div class="mode-segment-group">
+            <button type="button" id="notifModeInbuiltBtn" class="mode-seg-btn active"
+              onclick="App.setNotificationChannel('inbuilt')">📲 Inbuilt App Only</button>
+            <button type="button" id="notifModePhoneBtn" class="mode-seg-btn"
+              onclick="App.setNotificationChannel('phone')">🔔 Phone Push Only</button>
+          </div>
+        </div>
+
+        <div class="console-key-banner" id="notifChannelBanner" style="margin-top: 0; margin-bottom: 10px;">
+          <div class="key-banner-icon" id="notifBannerIcon">📲</div>
           <div class="key-banner-content">
-            <div class="key-banner-title">Phone Background Push Channel Active</div>
-            <div class="key-banner-sub">Push Channel: <strong>ntfy.sh/cyberrelay_yash_8266_alerts</strong> — sends
-              alerts to your phone even when app is closed!</div>
+            <div class="key-banner-title" id="notifBannerTitle">Inbuilt App Notification Mode Active</div>
+            <div class="key-banner-sub" id="notifBannerSub">Alerts appear inside the app only (Phone OS / ntfy push suppressed so you never get duplicate alerts).</div>
           </div>
         </div>
         <div class="notifications-list" id="notificationsList">
@@ -2879,6 +2911,53 @@
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
             href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management" target="_blank" rel="noopener">💻
             Open Source</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- FIRST SIGN-IN PREFERENCES ONBOARDING MODAL (THEME + NOTIF + CF AUTH)      -->
+  <!-- ========================================================================= -->
+  <div id="firstLoginOnboardingModal" class="modal-backdrop hidden">
+    <div class="modal-card glass-card" style="max-width: 440px;">
+      <div class="modal-header">
+        <div class="auth-icon-badge" style="background: rgba(56, 189, 248, 0.16); color: #38bdf8;">✨</div>
+        <div>
+          <h3>Welcome Setup — First Sign-In</h3>
+          <p class="modal-subtitle">Customize your Glassy Prism Theme, Notification Mode &amp; Cloudflare Token</p>
+        </div>
+        <button class="close-btn" type="button" onclick="App.closeFirstLoginOnboarding()">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+        <div>
+          <label style="display:block; font-size:0.78rem; font-weight:700; margin-bottom:6px;">1. Choose Display Theme</label>
+          <div class="mode-segment-group">
+            <button type="button" id="onboardThemeDarkBtn" class="mode-seg-btn active"
+              onclick="App.previewOnboardingTheme('default')">🌑 Glassy Dark</button>
+            <button type="button" id="onboardThemeLightBtn" class="mode-seg-btn"
+              onclick="App.previewOnboardingTheme('light')">☀️ White Light</button>
+          </div>
+        </div>
+
+        <div>
+          <label style="display:block; font-size:0.78rem; font-weight:700; margin-bottom:6px;">2. Choose Notification Mode (Only One)</label>
+          <div class="mode-segment-group">
+            <button type="button" id="onboardNotifInbuiltBtn" class="mode-seg-btn active"
+              onclick="App.previewOnboardingNotif('inbuilt')">📲 Inbuilt App</button>
+            <button type="button" id="onboardNotifPhoneBtn" class="mode-seg-btn"
+              onclick="App.previewOnboardingNotif('phone')">🔔 Phone Push</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin:0;">
+          <label for="onboardCfTokenInput">3. Cloudflare Auth Token (Optional, Stored for Later)</label>
+          <input type="password" id="onboardCfTokenInput" placeholder="Paste Cloudflare Bearer / Access Token">
+          <span class="field-hint">Saved permanently in app storage for Cloudflare Access &amp; Vercel server sync.</span>
+        </div>
+
+        <div class="modal-actions" style="margin-top:4px;">
+          <button type="button" class="glass-button btn-green-start w-full" onclick="App.saveFirstLoginOnboarding()">✅ Save Preferences &amp; Continue</button>
         </div>
       </div>
     </div>

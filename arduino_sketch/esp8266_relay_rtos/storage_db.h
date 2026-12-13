@@ -116,6 +116,7 @@ struct ProtectedNvBackup {
   uint32_t sundayWindowEpoch;
   uint32_t targetEndEpoch;
   uint8_t wifiRangeLevel;
+  bool buzzerSilentMode;
   uint32_t extraTimeUsedSec;
   uint32_t weeklyExtraUsedSec;
   uint32_t checksum;
@@ -126,6 +127,7 @@ struct SystemSettings {
   float lockoutDays;
   bool otaPort500Enabled;
   uint8_t wifiRangeLevel;
+  bool buzzerSilentMode;
 };
 
 struct PersistentState {

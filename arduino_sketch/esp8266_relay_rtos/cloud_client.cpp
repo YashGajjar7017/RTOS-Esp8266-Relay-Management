@@ -12,10 +12,14 @@ CloudClient::CloudClient() :
   _mqttConnected(false),
   _useFallback(false),
   _primaryFailCount(0),
+  _vercelFailCount(0),
+  _connectivityIssue(false),
   _lastConnectAttemptMs(0),
   _lastPublishMs(0),
   _lastPingMs(0),
   _lastRxMs(0),
+  _lastVercelProbeMs(0),
+  _lastRouterRetryMs(0),
   _lastAlertSent(false)
 {}
 
@@ -227,6 +231,50 @@ void CloudClient::sendNtfyPushAlert(const char* msg) {
     int code = http.POST(String(msg));
     Serial.printf("[NTFY] Multi-phone push alert HTTP=%d\n", code);
     http.end();
+  }
+}
+
+uint32_t CloudClient::getNextRouterRecoverySec() const {
+  if (!_connectivityIssue && WiFi.status() == WL_CONNECTED) return 0;
+  unsigned long now = millis();
+  unsigned long elapsed = now - _lastRouterRetryMs;
+  if (elapsed >= ROUTER_RECONNECT_INTERVAL_MS) return 0;
+  return (uint32_t)((ROUTER_RECONNECT_INTERVAL_MS - elapsed) / 1000UL);
+}
+
+void CloudClient::probeVercelToken() {
+  if (WiFi.status() != WL_CONNECTED) {
+    _connectivityIssue = true;
+    return;
+  }
+  String tok = String("av_") + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout(1800);
+  String url = String("http://") + VERCEL_SERVER_HOST + "/api/heartbeat?token=" + tok +
+               "&device=" + DEVICE_NAME + "&rssi=" + String(WiFi.RSSI()) + "&up=" + String(stateManager.getUptime());
+  int code = -1;
+  if (http.begin(client, url)) {
+    code = http.GET();
+    http.end();
+  }
+  // Vercel edge returns 200 or 308/301 HTTPS redirect when Internet & Vercel server are reachable (0 KB BearSSL overhead)
+  if (code == 200 || code == 301 || code == 308 || code == 307 || code == 204) {
+    if (_connectivityIssue || _vercelFailCount > 0) {
+      stateManager.addSystemLog("VERCEL_OK", "Vercel Connectivity Token Verified -> Internet Online");
+    }
+    _vercelFailCount = 0;
+    _connectivityIssue = false;
+  } else {
+    if (_vercelFailCount < 250) _vercelFailCount++;
+    Serial.printf("[VERCEL] Token probe failed (#%u, http=%d)\n", _vercelFailCount, code);
+    if (_vercelFailCount >= 3) {
+      if (!_connectivityIssue) {
+        _connectivityIssue = true;
+        _lastRouterRetryMs = millis();
+        stateManager.addSystemLog("NET_FAULT", "Vercel probe failed 3x -> Connectivity Issue! 1h router recovery armed");
+      }
+    }
   }
 }
 
@@ -460,6 +508,13 @@ void CloudClient::processCommandPayload(const String& payload) {
     if (lvl >= WIFI_RANGE_MIN_LEVEL && lvl <= WIFI_RANGE_MAX_LEVEL) {
       stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
     }
+  } else if (strcmp(action, "SET_SILENT_MODE") == 0) {
+    bool en = doc["enabled"] | (doc["silent"] | false);
+    stateManager.setSilentMode(en, requestedBy);
+  } else if (strcmp(action, "RESTART_ESP") == 0) {
+    publishTelemetryNow();
+    delay(40);
+    stateManager.safeRestart("MQTT_CLOUD");
   } else if (strcmp(action, "SET_AUTO_SCHEDULE") == 0) {
     bool en = doc["enabled"] | false;
     int8_t day = doc["day"] | -1;
@@ -503,12 +558,36 @@ void CloudClient::update() {
     return;
   #endif
 
+  unsigned long now = millis();
+
+  // Periodic 1-Hour Router Recovery when Wi-Fi or Vercel connectivity is lost (Req 1)
+  if (WiFi.status() != WL_CONNECTED || _connectivityIssue) {
+    if (!_connectivityIssue) {
+      _connectivityIssue = true;
+      _lastRouterRetryMs = now;
+    }
+    if (now - _lastRouterRetryMs >= ROUTER_RECONNECT_INTERVAL_MS) {
+      _lastRouterRetryMs = now;
+      stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Recovery -> Re-establishing Router Wi-Fi");
+      Serial.println(F("[ROUTER_1H] Re-establishing Router STA connection after 1h offline interval..."));
+      WiFi.disconnect(false);
+      delay(40);
+      WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASSWORD);
+      stateManager.applyWifiTxPower();
+    }
+  }
+
   if (WiFi.status() != WL_CONNECTED) {
     _mqttConnected = false;
     return;
   }
 
-  unsigned long now = millis();
+  // Send Vercel Connectivity Token Probe every 2 min (or retry rapidly 2-3x on fault)
+  unsigned long probeGap = (_vercelFailCount > 0 && _vercelFailCount < 3) ? 10000UL : VERCEL_HEARTBEAT_INTERVAL_MS;
+  if (_lastVercelProbeMs == 0 || (now - _lastVercelProbeMs >= probeGap)) {
+    _lastVercelProbeMs = now;
+    probeVercelToken();
+  }
 
   if (!_mqttConnected || !_tcp.connected()) {
     _mqttConnected = false;

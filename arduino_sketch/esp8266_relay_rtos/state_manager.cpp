@@ -60,6 +60,8 @@ StateManager::StateManager() :
   _otaPort500Enabled(OTA_PORT_500_DEFAULT),
   _otaInProgress(false),
   _ntpVerified(false),
+  _buzzerSilentMode(false),
+  _isPowerBankSession(false),
   _wdtFeedCount(0),
   _wdtRecoveries(0),
   _minFreeHeap(81920),
@@ -107,6 +109,7 @@ StateManager::StateManager() :
 }
 
 void StateManager::soundHazardAlarm(bool starting) {
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
   if (_sirenActive) return;
   pinMode(PIN_BUZZER, OUTPUT);
   _chimeMode = starting ? 1 : 2;
@@ -120,6 +123,7 @@ void StateManager::soundBuzzer(bool turningOn) {
 }
 
 void StateManager::soundAckBuzzer() {
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
   if (_sirenActive) return;
   pinMode(PIN_BUZZER, OUTPUT);
   _chimeMode = 3;
@@ -129,6 +133,7 @@ void StateManager::soundAckBuzzer() {
 }
 
 void StateManager::soundOtaOkBeeps(bool blocking) {
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
   pinMode(PIN_BUZZER, OUTPUT);
   if (blocking) {
     // 3 crisp OK beeps before reboot
@@ -150,6 +155,7 @@ void StateManager::soundOtaOkBeeps(bool blocking) {
 }
 
 void StateManager::soundOtaFailBeeps(bool blocking) {
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
   pinMode(PIN_BUZZER, OUTPUT);
   if (blocking) {
     // 2 long low beeps for OTA fail
@@ -170,6 +176,7 @@ void StateManager::soundOtaFailBeeps(bool blocking) {
 }
 
 void StateManager::soundDroneStartupTune() {
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); ESP.wdtFeed(); return; }
   pinMode(PIN_BUZZER, OUTPUT);
   // Drone ESC + Flight Controller Startup Chime:
   // Part 1: Fast ascending ESC initialization triad (C5 -> E5 -> G5)
@@ -194,18 +201,24 @@ void StateManager::soundDroneStartupTune() {
 }
 
 void StateManager::triggerSuspiciousAlarm() {
+  _hasPendingAlert = true;
+  _telemetryDirty = true;
+  storageDB.recordSuspiciousTouch();
+  snprintf(_alertMsg, sizeof(_alertMsg), "LOCKDOWN D2 TOUCH PRESSED! 10s Siren Alert (%s)", getCurrentDateStr().c_str());
+  addSystemLog("SUSPICIOUS_TOUCH", _alertMsg);
+  if (_buzzerSilentMode) {
+    _sirenActive = false;
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+    Serial.println(F("[SIREN] Tamper logged silently (Silent Mode ON)."));
+    return;
+  }
   pinMode(PIN_BUZZER, OUTPUT);
   _sirenActive = true;
   _sirenStartMillis = millis();
   _sirenLastToggleMillis = millis();
   _sirenPitchHigh = true;
   tone(PIN_BUZZER, 2500);
-
-  _hasPendingAlert = true;
-  _telemetryDirty = true;
-  storageDB.recordSuspiciousTouch();
-  snprintf(_alertMsg, sizeof(_alertMsg), "LOCKDOWN D2 TOUCH PRESSED! 10s Siren Alert (%s)", getCurrentDateStr().c_str());
-  addSystemLog("SUSPICIOUS_TOUCH", _alertMsg);
   Serial.println(F("[SIREN] 10-Second Lockdown Touch Alarm ACTIVATED! (SoftAP remains online)"));
 }
 
@@ -387,10 +400,15 @@ void StateManager::begin() {
   // Request background SNTP as backup when WiFi internet is connected
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
-  // Restore persisted Admin Port 500 OTA toggle & Wi-Fi Area Range Level (1..10) from Flash
+  // Restore persisted Admin Port 500 OTA toggle, Wi-Fi Area Range Level (1..10) & Silent Mode from Flash
   SystemSettings bootCfg;
   storageDB.loadSettings(bootCfg);
   _otaPort500Enabled = bootCfg.otaPort500Enabled;
+  _buzzerSilentMode = bootCfg.buzzerSilentMode;
+  if (_buzzerSilentMode) {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
   _wifiRangeLevel = (bootCfg.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && bootCfg.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
     ? bootCfg.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
 
@@ -711,6 +729,7 @@ void StateManager::setWifiRangeLevel(uint8_t level, const char* source) {
   s.lockoutDays = _relays[0].lockoutDays;
   s.otaPort500Enabled = _otaPort500Enabled;
   s.wifiRangeLevel = _wifiRangeLevel;
+  s.buzzerSilentMode = _buzzerSilentMode;
   storageDB.saveSettings(s);
   markPersistPending();
 
@@ -756,8 +775,34 @@ void StateManager::setOtaPort500Enabled(bool enabled) {
   s.onHours = _relays[0].onHours;
   s.lockoutDays = _relays[0].lockoutDays;
   s.otaPort500Enabled = enabled;
+  s.wifiRangeLevel = _wifiRangeLevel;
+  s.buzzerSilentMode = _buzzerSilentMode;
   storageDB.saveSettings(s);
   addSystemLog("OTA_PORT", enabled ? "Admin ENABLED OTA Port 500" : "Admin DISABLED OTA Port 500");
+}
+
+void StateManager::setSilentMode(bool silent, const char* source) {
+  _buzzerSilentMode = silent;
+  _telemetryDirty = true;
+  if (silent) {
+    // Immediately silence any playing tone, chime, or siren
+    _sirenActive = false;
+    _chimeMode = 0;
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
+  SystemSettings s;
+  storageDB.loadSettings(s);
+  s.onHours = _relays[0].onHours;
+  s.lockoutDays = _relays[0].lockoutDays;
+  s.otaPort500Enabled = _otaPort500Enabled;
+  s.wifiRangeLevel = _wifiRangeLevel;
+  s.buzzerSilentMode = _buzzerSilentMode;
+  storageDB.saveSettings(s);
+  markPersistPending();
+  addSystemLog("SILENT_MODE", silent ? (String("Buzzer SILENT ON by ") + (source ? source : "APP")).c_str()
+                                     : (String("Buzzer SOUND ON by ") + (source ? source : "APP")).c_str());
+  Serial.printf("[BUZZER] Silent Mode -> %s (%s)\n", silent ? "MUTED" : "ACTIVE", source ? source : "APP");
 }
 
 void StateManager::updateWatchdog() {
@@ -924,17 +969,27 @@ void StateManager::recalculateScheduleOnTimeSync(bool hadStoredSchedule, uint32_
   }
 
   if (_relays[0].mode == MODE_LOCKOUT) {
-    // Req 6: Weekly 7h quota is no longer restricted to Sunday only; users can access remaining/over-usage hours any day!
     if (_sundayScheduleEnabled) {
-      uint32_t remQuota = getPendingSundaySec();
-      if (remQuota > 0) {
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s Ready: %.1fh of %.1fh weekly quota left",
-          WEEKDAY_NAMES[wday], remQuota / 3600.0f, getWeeklyQuotaSec() / 3600.0f);
-      } else {
-        snprintf(_scheduleNote, sizeof(_scheduleNote), "%s Ready (7h quota reached — Over-usage allowed)", WEEKDAY_NAMES[wday]);
+      uint32_t nextSun = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, true);
+      if (hadStoredSchedule && storedTargetEnd > 1700000000UL && isValidSundayMidnightEpoch(storedTargetEnd, _tzOffsetSec)) {
+        nextSun = storedTargetEnd;
       }
-      addSystemLog("SCHED_FLEX", _scheduleNote);
-      transitionRelayTo(0, MODE_IDLE);
+      if (_currentEpoch >= nextSun) {
+        addSystemLog("SCHED_RESET", "Sunday 00:00 reached -> Unlocking Cooldown & Replenishing 7.0h Power Bank");
+        transitionRelayTo(0, MODE_IDLE);
+      } else {
+        _targetEndEpoch = nextSun;
+        _relays[0].totalLockoutSec = 7UL * 86400UL;
+        _relays[0].lockoutRemainingSec = nextSun - _currentEpoch;
+        uint32_t bankLeft = getPowerBankRemainingSec();
+        if (bankLeft > 60UL) {
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Blue Cooldown Active • Bank Left: %uh %um",
+            bankLeft / 3600UL, (bankLeft % 3600UL) / 60UL);
+        } else {
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Blue Cooldown -> %ud %uh until Sunday",
+            _relays[0].lockoutRemainingSec / 86400UL, (_relays[0].lockoutRemainingSec % 86400UL) / 3600UL);
+        }
+      }
       return;
     } else {
       _targetEndEpoch = _currentEpoch + _relays[0].lockoutRemainingSec;
@@ -1068,8 +1123,8 @@ bool StateManager::clearExtraTime(const char* adminBy, bool stopActiveRelay) {
 
 bool StateManager::shouldReturnIdleOnManualStop(int index) const {
   (void)index;
-  // Flexible weekly 7h quota + Over-Usage model (Req 5 & 6): stopping cleanly returns to IDLE on ANY day so user can resume/access remaining or over-usage hours anytime.
-  return true;
+  // Transition to Blue Cooldown Countdown after charging/stopping when Sunday Schedule & Cooldown are active (Req 5 & 6).
+  return !(ENABLE_LOCKDOWN_COOLDOWN && _sundayScheduleEnabled);
 }
 
 bool StateManager::triggerVirtualTouch(const char* source) {
@@ -1079,8 +1134,12 @@ bool StateManager::triggerVirtualTouch(const char* source) {
     SystemMode targetMode = shouldReturnIdleOnManualStop(0) ? MODE_IDLE : MODE_LOCKOUT;
     transitionRelayTo(0, targetMode);
     return true;
-  } else if (_relays[0].mode == MODE_LOCKOUT && _extraTimeRemainingSec > 0) {
-    return triggerExtraTime(src);
+  } else if (_relays[0].mode == MODE_LOCKOUT) {
+    if (getPendingSundaySec() > 60UL) {
+      return restartRelay(1, src);
+    } else if (_extraTimeRemainingSec > 0) {
+      return triggerExtraTime(src);
+    }
   } else if (_relays[0].mode == MODE_IDLE) {
     addSystemLog("APP_TOUCH", (String("Relay STARTED via App Touch fallback (") + src + ")").c_str());
     return triggerRelay(1, src, nullptr);
@@ -1091,6 +1150,7 @@ bool StateManager::triggerVirtualTouch(const char* source) {
 void StateManager::transitionRelayTo(int index, SystemMode newMode) {
   if (index < 0 || index >= _relayCount) return;
 
+  bool prevModeIsPowerBank = (index == 0) && _isPowerBankSession;
   SystemMode prevMode = _relays[index].mode;
   bool wasExtraSession = (index == 0) && _isExtraTimeSession;
   _relays[index].mode = newMode;
@@ -1103,6 +1163,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
       _relays[index].lockoutRemainingSec = 0;
       if (index == 0) {
         _isExtraTimeSession = false;
+        _isPowerBankSession = false;
         _savedLockoutEndEpoch = 0;
         _targetEndEpoch = 0;
         if (prevMode == MODE_LOCKOUT) {
@@ -1134,6 +1195,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
       }
       if (index == 0) {
         _isExtraTimeSession = false;
+        _isPowerBankSession = false;
         _targetEndEpoch = _timeSynced ? (_currentEpoch + _relays[index].totalOnSec) : 0;
         if (_timeSynced && _targetEndEpoch > 1700000000UL) {
           char endBuf[24];
@@ -1170,22 +1232,29 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
         _relays[index].id, _relays[index].name);
       break;
 #else
-      if (index == 0 && wasExtraSession) {
-        // Req 3: If user stops extra time early (onRemainingSec > 0), save remaining; if expired (0), wipe clean!
-        if (_relays[0].onRemainingSec > 0) {
-          _extraTimeRemainingSec = _relays[0].onRemainingSec;
-        } else {
-          _extraTimeRemainingSec = 0;
-          _extraTimeTotalSec = 0;
+      if (index == 0 && (wasExtraSession || prevModeIsPowerBank)) {
+        if (wasExtraSession) {
+          // Req 3: If user stops extra time early (onRemainingSec > 0), save remaining; if expired (0), wipe clean!
+          if (_relays[0].onRemainingSec > 0) {
+            _extraTimeRemainingSec = _relays[0].onRemainingSec;
+          } else {
+            _extraTimeRemainingSec = 0;
+            _extraTimeTotalSec = 0;
+          }
+          _isExtraTimeSession = false;
         }
-        _isExtraTimeSession = false;
+        _isPowerBankSession = false;
       }
       applyRelayHardware(index, false);
-      if (index == 0 && wasExtraSession && _savedLockoutEndEpoch > 0) {
+      if (index == 0 && prevMode == MODE_RELAY_ON) {
+        storageDB.flushAnalyticsNow();
+        storageDB.saveCalendar();
+      }
+      if (index == 0 && (wasExtraSession || prevModeIsPowerBank) && _savedLockoutEndEpoch > 0) {
         if (_timeSynced && _savedLockoutEndEpoch > 1700000000UL) {
           uint32_t targetResume = _savedLockoutEndEpoch;
           if (_sundayScheduleEnabled && !isValidSundayMidnightEpoch(targetResume, _tzOffsetSec)) {
-            targetResume = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, false);
+            targetResume = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, true);
           }
           if (_currentEpoch >= targetResume) {
             _savedLockoutEndEpoch = 0;
@@ -1199,11 +1268,13 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           _relays[0].lockoutRemainingSec = _savedLockoutEndEpoch;
         }
         _savedLockoutEndEpoch = 0;
-        if (_extraTimeRemainingSec > 0) {
-          snprintf(_scheduleNote, sizeof(_scheduleNote), "Extra Paused: %um left in User Bank", _extraTimeRemainingSec / 60);
-          addSystemLog("EXTRA_PAUSE", (String("Extra Time stopped early -> Saved ") + (_extraTimeRemainingSec / 60) + " min for user").c_str());
+        if (_extraTimeRemainingSec > 0 && wasExtraSession) {
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Extra Paused: %um left in Bank -> Blue Cooldown", _extraTimeRemainingSec / 60);
         } else {
-          snprintf(_scheduleNote, sizeof(_scheduleNote), "Extra Time finished -> Resumed Sunday Cooldown");
+          uint32_t sunRem = getPendingSundaySec();
+          snprintf(_scheduleNote, sizeof(_scheduleNote), sunRem > 60UL
+            ? "Blue Cooldown -> Bank Left: %uh %um" : "Blue Cooldown Active until Sunday",
+            sunRem / 3600UL, (sunRem % 3600UL) / 60UL);
         }
       } else {
         uint32_t lockSec = (uint32_t)(_relays[index].lockoutDays * 86400.0f);
@@ -1213,7 +1284,12 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           lockSec = (nextSun > _currentEpoch) ? (nextSun - _currentEpoch) : lockSec;
           _relays[index].totalLockoutSec = 7UL * 86400UL;
           _relays[index].lockoutRemainingSec = lockSec;
-          snprintf(_scheduleNote, sizeof(_scheduleNote), "Locked until Next Sunday (%ud left)", lockSec / 86400UL);
+          uint32_t sunRem = getPendingSundaySec();
+          if (sunRem > 60UL) {
+            snprintf(_scheduleNote, sizeof(_scheduleNote), "Blue Cooldown • %uh %um Bank Left", sunRem / 3600UL, (sunRem % 3600UL) / 60UL);
+          } else {
+            snprintf(_scheduleNote, sizeof(_scheduleNote), "Locked until Next Sunday (%ud left)", lockSec / 86400UL);
+          }
         } else {
           _relays[index].totalLockoutSec = lockSec;
           _relays[index].lockoutRemainingSec = lockSec;
@@ -1256,8 +1332,11 @@ void StateManager::handleTouchSensor() {
         transitionRelayTo(0, MODE_LOCKOUT);
       } else if (_relays[0].mode == MODE_LOCKOUT) {
 #if ENABLE_LOCKDOWN_COOLDOWN
-        // Req 2, 3, 4: If Extra Time Bank > 0 (even offline without cloud), Touch D2 turns Relay ON & counts down!
-        if (_extraTimeRemainingSec > 0) {
+        // If user still has remaining Sunday Power Bank OR Extra Time Bank, allow drawing only remaining balance!
+        if (getPendingSundaySec() > 60UL) {
+          Serial.printf("[TOUCH-BANK] D2 pressed with %u s Sunday Power Bank remaining -> Starting!\n", getPendingSundaySec());
+          restartRelay(1, "TOUCH_D2");
+        } else if (_extraTimeRemainingSec > 0) {
           Serial.printf("[TOUCH-EXTRA] User pressed D2 with %u sec Extra Time remaining -> Starting Relay ON locally!\n", _extraTimeRemainingSec);
           triggerExtraTime("TOUCH_D2");
         } else {
@@ -1418,11 +1497,13 @@ void StateManager::tickOneSecond() {
         }
       }
       if (_relays[i].onRemainingSec == 0) {
-        Serial.printf("[TIMER] Relay %d (%s) active duty expired! Transitioning to IDLE (Ready).\n", 
-          _relays[i].id, _relays[i].name);
+        SystemMode endMode = shouldReturnIdleOnManualStop(i) ? MODE_IDLE : MODE_LOCKOUT;
+        Serial.printf("[TIMER] Relay %d (%s) active duty expired! Moving to %s.\n", 
+          _relays[i].id, _relays[i].name, (endMode == MODE_LOCKOUT) ? "BLUE COOLDOWN" : "IDLE");
         storageDB.saveCalendar();
-        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished -> Ready" : "Charge cycle finished -> Ready (Any-day access)");
-        transitionRelayTo(i, MODE_IDLE);
+        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished -> Blue Cooldown"
+                                                   : (endMode == MODE_LOCKOUT ? "Charge cycle finished -> Blue Cooldown Started" : "Charge cycle finished -> Ready"));
+        transitionRelayTo(i, endMode);
         if (cloudClient.isConnected()) {
           cloudClient.publishTelemetryNow();
         }
@@ -1499,6 +1580,11 @@ RelayChannel* StateManager::getRelayById(uint8_t id) {
 bool StateManager::triggerRelay(uint8_t relayId, const char* source, const char* oneTimeToken) {
   for (int i = 0; i < _relayCount; i++) {
     if (_relays[i].id == relayId && _relays[i].enabled) {
+      if (i == 0 && _relays[i].mode == MODE_LOCKOUT && (!oneTimeToken || strlen(oneTimeToken) == 0)) {
+        if (getPendingSundaySec() > 60UL || _extraTimeRemainingSec > 0) {
+          return restartRelay(relayId, source);
+        }
+      }
       if (_relays[i].mode != MODE_IDLE) {
         Serial.printf("[CMD] Cannot trigger Relay %d from %s: mode is %s\n", 
           relayId, source, getRelayModeString(relayId));
@@ -1513,14 +1599,15 @@ bool StateManager::triggerRelay(uint8_t relayId, const char* source, const char*
       Serial.printf("[CMD] Relay %d triggered by %s\n", relayId, source);
       transitionRelayTo(i, MODE_RELAY_ON);
       recordAuthorActivity(source, true);
-      // Honor remaining weekly quota on restart unless user already reached 7h (Over-Usage runs requested cycle cleanly)
-      if (i == 0 && _sundayScheduleEnabled && _timeSynced && _sundayChargedSec >= 120UL) {
+      // Subtract used Sunday Power Bank hours cleanly without ever overwriting _relays[0].onHours!
+      if (i == 0 && _sundayScheduleEnabled && _timeSynced && _sundayChargedSec >= 60UL) {
         uint32_t remQuota = getPendingSundaySec();
-        if (remQuota >= 300UL && remQuota < _relays[0].onRemainingSec) {
+        if (remQuota >= 60UL && remQuota < _relays[0].onRemainingSec) {
+          _relays[0].totalOnSec = getWeeklyQuotaSec();
           _relays[0].onRemainingSec = remQuota;
           _targetEndEpoch = _currentEpoch + remQuota;
-          snprintf(_scheduleNote, sizeof(_scheduleNote), "Resumed weekly quota (%uh %um left)",
-            remQuota / 3600UL, (remQuota % 3600UL) / 60UL);
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Power Bank Run: %uh %um left of %.1fh",
+            remQuota / 3600UL, (remQuota % 3600UL) / 60UL, _relays[0].onHours);
         } else if (isWeeklyOverUsage()) {
           snprintf(_scheduleNote, sizeof(_scheduleNote), "OVER USAGE Active (+%.2fh beyond %.1fh)",
             getWeeklyOverUsageSec() / 3600.0f, getWeeklyQuotaSec() / 3600.0f);
@@ -1537,8 +1624,8 @@ bool StateManager::cancelRelay(uint8_t relayId, const char* source) {
     if (_relays[i].id == relayId && _relays[i].enabled) {
       bool toIdle = shouldReturnIdleOnManualStop(i);
       Serial.printf("[CMD] Relay %d cutoff initiated by %s -> Moving to %s\n",
-        relayId, source, toIdle ? "IDLE (Ready to Restart)" : "Cooldown");
-      addSystemLog("CMD", (String("Relay ") + relayId + " stopped by " + source + (toIdle ? " -> Ready (IDLE)" : " -> Cooldown")).c_str());
+        relayId, source, toIdle ? "IDLE (Ready to Restart)" : "BLUE COOLDOWN");
+      addSystemLog("CMD", (String("Relay ") + relayId + " stopped by " + source + (toIdle ? " -> Ready (IDLE)" : " -> Blue Cooldown Started")).c_str());
       transitionRelayTo(i, toIdle ? MODE_IDLE : MODE_LOCKOUT);
       return true;
     }
@@ -1551,18 +1638,34 @@ bool StateManager::restartRelay(uint8_t relayId, const char* source) {
   for (int i = 0; i < _relayCount; i++) {
     if (_relays[i].id == relayId && _relays[i].enabled) {
       if (_relays[i].mode == MODE_LOCKOUT) {
+        uint32_t bankLeft = (i == 0) ? getPendingSundaySec() : 0UL;
+        if (i == 0 && bankLeft > 60UL) {
+          // Preserve Blue Cooldown target deadline so it resumes cleanly when stopped or bank runs out!
+          if (_timeSynced && _targetEndEpoch > _currentEpoch) {
+            _savedLockoutEndEpoch = _targetEndEpoch;
+          } else if (_relays[0].lockoutRemainingSec > 0) {
+            _savedLockoutEndEpoch = _timeSynced ? (_currentEpoch + _relays[0].lockoutRemainingSec) : _relays[0].lockoutRemainingSec;
+          }
+          _isPowerBankSession = true;
+          _relays[0].mode = MODE_RELAY_ON;
+          _relays[0].totalOnSec = getWeeklyQuotaSec();
+          _relays[0].onRemainingSec = bankLeft;
+          _targetEndEpoch = _timeSynced ? (_currentEpoch + bankLeft) : 0;
+          applyRelayHardware(0, true);
+          storageDB.recordCycleTriggered();
+          recordAuthorActivity(src, true);
+          _telemetryDirty = true;
+          snprintf(_scheduleNote, sizeof(_scheduleNote), "Sunday Power Bank: %uh %um left (Cooldn Paused)",
+            bankLeft / 3600UL, (bankLeft % 3600UL) / 60UL);
+          addSystemLog("BANK_RUN", _scheduleNote);
+          markPersistPending();
+          return true;
+        }
         if (i == 0 && _extraTimeRemainingSec > 0) {
           return triggerExtraTime(src);
         }
-        bool canUnlockSunday = false;
-        if (i == 0 && _timeSynced && getPendingSundaySec() > 60UL) {
-          time_t localT = (time_t)(_currentEpoch + _tzOffsetSec);
-          struct tm tmVal;
-          gmtime_r(&localT, &tmVal);
-          canUnlockSunday = (tmVal.tm_wday == 0) || _sundayPendingExt;
-        }
-        if (!canUnlockSunday && ENABLE_LOCKDOWN_COOLDOWN && _sundayScheduleEnabled) {
-          Serial.printf("[CMD] Cannot restart Relay %d during Cooldown Lockout\n", relayId);
+        if (ENABLE_LOCKDOWN_COOLDOWN && _sundayScheduleEnabled) {
+          Serial.printf("[CMD] Cannot restart Relay %d during Cooldown Lockout (0h left in Bank)\n", relayId);
           return false;
         }
       }
@@ -2028,6 +2131,12 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   wq["overHours"] = serialized(String((float)wOverSec / 3600.0f, 2));
   doc["wifiRangeLevel"] = _wifiRangeLevel;
   doc["wifiTxPowerDbm"] = serialized(String(getWifiTxPowerDbm(), 1));
+  doc["silentMode"] = _buzzerSilentMode;
+  doc["powerBankRemainingSec"] = getPowerBankRemainingSec();
+  doc["sundayRemainingSec"] = getPendingSundaySec();
+  doc["connectivityFault"] = cloudClient.hasConnectivityIssue();
+  doc["vercelRetries"] = cloudClient.getVercelFailCount();
+  doc["routerRetryInSec"] = cloudClient.getNextRouterRecoverySec();
   if (_timeSynced && _targetEndEpoch > 1700000000UL) {
     char targetBuf[28];
     formatLocalDateTime(_targetEndEpoch, _tzOffsetSec, targetBuf, sizeof(targetBuf));

@@ -86,6 +86,7 @@ bool StorageDB::begin() {
       restored.otaPort500Enabled = bk.otaPort500Enabled;
       restored.wifiRangeLevel = (bk.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && bk.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
         ? bk.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
+      restored.buzzerSilentMode = bk.buzzerSilentMode;
       saveSettings(restored);
       Serial.println(F("[DB] Restored settings from protected EEPROM partition!"));
     }
@@ -746,6 +747,7 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.lockoutDays = curS.lockoutDays;
   bk.otaPort500Enabled = curS.otaPort500Enabled;
   bk.wifiRangeLevel = curS.wifiRangeLevel;
+  bk.buzzerSilentMode = curS.buzzerSilentMode;
   bk.sundayScheduleEnabled = store.sundayScheduleEnabled;
   bk.autoSchedEnabled = store.autoSchedEnabled;
   bk.autoSchedDay = store.autoSchedDay;
@@ -1046,6 +1048,7 @@ bool StorageDB::loadSettings(SystemSettings& settings) {
   settings.lockoutDays = DEFAULT_LOCKOUT_DAYS;
   settings.otaPort500Enabled = OTA_PORT_500_DEFAULT;
   settings.wifiRangeLevel = WIFI_RANGE_DEFAULT_LEVEL;
+  settings.buzzerSilentMode = false;
   if (!_fsMounted || !LittleFS.exists("/settings.json")) {
     return false;
   }
@@ -1062,6 +1065,7 @@ bool StorageDB::loadSettings(SystemSettings& settings) {
   settings.lockoutDays = doc["lockoutDays"] | DEFAULT_LOCKOUT_DAYS;
   settings.otaPort500Enabled = doc.containsKey("otaPort500Enabled") ? (doc["otaPort500Enabled"] | OTA_PORT_500_DEFAULT) : OTA_PORT_500_DEFAULT;
   settings.wifiRangeLevel = doc.containsKey("wifiRangeLevel") ? (uint8_t)(doc["wifiRangeLevel"] | WIFI_RANGE_DEFAULT_LEVEL) : WIFI_RANGE_DEFAULT_LEVEL;
+  settings.buzzerSilentMode = doc.containsKey("buzzerSilent") ? (doc["buzzerSilent"] | false) : false;
 
   if (settings.onHours < MIN_ON_HOURS) settings.onHours = MIN_ON_HOURS;
   if (settings.onHours > MAX_ON_HOURS) settings.onHours = MAX_ON_HOURS;
@@ -1082,6 +1086,7 @@ bool StorageDB::saveSettings(const SystemSettings& settings) {
   doc["otaPort500Enabled"] = settings.otaPort500Enabled;
   doc["wifiRangeLevel"] = (settings.wifiRangeLevel >= WIFI_RANGE_MIN_LEVEL && settings.wifiRangeLevel <= WIFI_RANGE_MAX_LEVEL)
     ? settings.wifiRangeLevel : WIFI_RANGE_DEFAULT_LEVEL;
+  doc["buzzerSilent"] = settings.buzzerSilentMode;
 
   File f = LittleFS.open("/settings.json", "w");
   if (!f) return false;

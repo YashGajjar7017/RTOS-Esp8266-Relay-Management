@@ -195,6 +195,10 @@ void WebServerAPI::setupRoutes() {
     p["wOver"] = stateManager.getWeeklyOverUsageSec();
     p["txLvl"] = stateManager.getWifiRangeLevel();
     p["txDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
+    p["silent"] = stateManager.isSilentMode();
+    p["pBank"] = stateManager.getPowerBankRemainingSec();
+    p["netFault"] = cloudClient.hasConnectivityIssue();
+    p["rtrSec"] = cloudClient.getNextRouterRecoverySec();
     String out;
     out.reserve(620);
     serializeJson(p, out);
@@ -716,6 +720,10 @@ void WebServerAPI::handlePostControl() {
     }
   } 
   else if (strcmp(action, "buzzer_test") == 0) {
+    if (stateManager.isSilentMode()) {
+      sendJsonResponse(200, "{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer stays muted\"}");
+      return;
+    }
     stateManager.soundBuzzer(true);
     delay(300);
     stateManager.soundBuzzer(false);
@@ -885,6 +893,21 @@ void WebServerAPI::handlePostControl() {
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
+  }
+  else if (strcmp(action, "set_silent_mode") == 0) {
+    bool en = doc["enabled"] | (doc["silent"] | false);
+    stateManager.setSilentMode(en, requestedBy);
+    sendJsonResponse(200, en ? "{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer muted & stopped immediately\"}"
+                             : "{\"success\":true,\"silentMode\":false,\"message\":\"Silent Mode OFF — Acoustic buzzer active\"}");
+  }
+  else if (strcmp(action, "restart_esp") == 0) {
+    if (strcmp(userRole, "admin") != 0) {
+      sendError(403, "Only Super Administrator can restart ESP8266.");
+      return;
+    }
+    sendJsonResponse(200, "{\"success\":true,\"restarting\":true,\"message\":\"Restarting ESP8266 cleanly...\"}");
+    delay(80);
+    stateManager.safeRestart("APP_LOCAL");
   }
   else {
     sendError(400, "Unknown action");

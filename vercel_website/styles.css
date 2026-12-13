@@ -909,6 +909,53 @@ a {
   color: var(--text-dim);
 }
 
+/* Live Apple Glassy Prism Dashboard Cards */
+.dash-grid { margin-top: 18px; }
+.dash-card { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.dash-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dash-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+.dash-badge.badge-idle { background: rgba(16,185,129,0.18); color: #34d399; border-color: rgba(16,185,129,0.45); }
+.dash-badge.badge-blue { background: rgba(59,130,246,0.22); color: #93c5fd; border-color: rgba(59,130,246,0.55); }
+.dash-badge.badge-amber { background: rgba(245,158,11,0.22); color: #fcd34d; border-color: rgba(245,158,11,0.55); }
+.dash-badge.badge-cyan { background: rgba(34,211,238,0.18); color: #67e8f9; border-color: rgba(34,211,238,0.45); }
+.dash-badge.badge-danger { background: rgba(244,63,94,0.22); color: #fda4af; border-color: rgba(244,63,94,0.6); }
+
+.dash-clock-box {
+  font-size: 1.35rem; font-weight: 800; text-align: center; padding: 12px 10px;
+  border-radius: 14px; background: rgba(3, 7, 18, 0.65); border: 1px solid rgba(255,255,255,0.12);
+  color: #e2e8f0;
+}
+.dash-clock-box.is-blue { color: #60a5fa; border-color: rgba(59,130,246,0.5); box-shadow: inset 0 0 18px rgba(59,130,246,0.16); }
+.dash-clock-box.is-amber { color: #fbbf24; border-color: rgba(245,158,11,0.5); box-shadow: inset 0 0 18px rgba(245,158,11,0.16); }
+.dash-clock-box.is-emerald { color: #34d399; border-color: rgba(16,185,129,0.45); }
+.dash-note { font-size: 0.78rem; color: var(--text-muted); line-height: 1.45; }
+
+.dash-kv-grid, .dash-power-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dash-kv, .dash-metric {
+  padding: 8px 10px; border-radius: 12px;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.dash-kv span, .dash-metric span { font-size: 0.62rem; color: var(--text-dim); letter-spacing: 0.06em; }
+.dash-kv strong, .dash-metric strong { font-size: 0.84rem; color: #38bdf8; }
+
+.dash-quota-wrap { margin-top: 2px; }
+.dash-quota-head { display: flex; justify-content: space-between; font-size: 0.72rem; margin-bottom: 5px; }
+.dash-quota-track { width: 100%; height: 9px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.dash-quota-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #10b981, #22d3ee); transition: width 0.35s ease; }
+.dash-quota-fill.is-over { background: linear-gradient(90deg, #ef4444, #dc2626); }
+
+.dash-events {
+  max-height: 130px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; border-radius: 12px; background: rgba(2, 6, 23, 0.58); border: 1px solid rgba(255,255,255,0.08);
+  font-size: 0.7rem; color: var(--text-muted);
+}
+.dash-event-row strong { color: var(--prism-cyan); }
+
 /* Toast Notification */
 .toast {
   position: fixed;

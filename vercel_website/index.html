@@ -39,9 +39,9 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary sections">
+        <a href="#live-dashboard">Live Dashboard</a>
         <a href="#how-it-works">How It Works</a>
         <a href="#hardware">Hardware &amp; Watchdog</a>
-        <a href="#where-it-works">Use Cases</a>
         <a href="#downloads">Download App</a>
         <a href="#open-source">Open Source</a>
       </nav>
@@ -80,11 +80,11 @@
           </p>
 
           <div class="hero-cta-row">
-            <a href="#downloads" class="btn btn-prism">
-              Download Android (.apk) &amp; iPhone (.ipa)
+            <a href="#live-dashboard" class="btn btn-prism">
+              View Live Apple Glassy Dashboard
             </a>
-            <a href="#how-it-works" class="btn btn-glass">
-              Explore System Architecture
+            <a href="#downloads" class="btn btn-glass">
+              Download App (.apk / .ipa)
             </a>
           </div>
 
@@ -177,6 +177,91 @@
             </div>
           </div>
         </aside>
+      </section>
+
+      <!-- Live Apple Glassy Prism Dashboard (Synced from ESP8266 + App via /api/telemetry & /api/heartbeat) -->
+      <section id="live-dashboard" class="section">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Apple Glassy Prism &bull; Live Telemetry Mirror</div>
+            <h2>Live ESP8266 &amp; App Activity Dashboard</h2>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <span id="dashConnBadge" class="status-pill dash-pill-ok">
+              <span class="status-dot"></span>
+              <span id="dashConnText">Syncing /api/telemetry...</span>
+            </span>
+            <button type="button" id="dashRefreshBtn" class="btn btn-glass btn-sm">Refresh Live Data</button>
+          </div>
+        </div>
+
+        <div class="card-grid-3 dash-grid">
+          <!-- Card 1: Relay Operational State & Cooldown/Power Bank -->
+          <article class="prism-surface dash-card">
+            <div class="dash-card-head">
+              <span class="node-tag">RELAY 1 // GPIO5</span>
+              <span id="dashRelayBadge" class="dash-badge badge-idle">WAITING SYNC</span>
+            </div>
+            <div class="dash-clock-box mono" id="dashCountdownClock">00d : 00h : 00m : 00s</div>
+            <p class="dash-note" id="dashScheduleNote">Connect App or ESP8266 Internet Wi-Fi to mirror live operational telemetry.</p>
+
+            <div class="dash-kv-grid mono">
+              <div class="dash-kv"><span>POWER BANK LEFT</span><strong id="dashPowerBank">-- hrs</strong></div>
+              <div class="dash-kv"><span>BUZZER / SILENT</span><strong id="dashSilentState">Active</strong></div>
+              <div class="dash-kv"><span>REAL CLOCK</span><strong id="dashClockStr">--</strong></div>
+              <div class="dash-kv"><span>WIFI AREA</span><strong id="dashWifiRange">Lvl 2 (2 dBm)</strong></div>
+            </div>
+
+            <div class="dash-quota-wrap">
+              <div class="dash-quota-head mono">
+                <span>Weekly 7.0h Quota</span>
+                <strong id="dashQuotaText">0.00 / 7.0 hrs</strong>
+              </div>
+              <div class="dash-quota-track">
+                <div id="dashQuotaFill" class="dash-quota-fill" style="width:0%;"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: Charger Output & Stored ESP Consumption -->
+          <article class="prism-surface dash-card">
+            <div class="dash-card-head">
+              <span class="node-tag">ELECTRICAL &amp; OLA EV TELEMETRY</span>
+              <span id="dashCyclesBadge" class="dash-badge badge-cyan">0 Cycles</span>
+            </div>
+            <div class="dash-power-grid mono">
+              <div class="dash-metric"><span>AC VOLTAGE</span><strong id="dashVolts">230.0 V</strong></div>
+              <div class="dash-metric"><span>CHARGER AMPS</span><strong id="dashAmps">0.00 A</strong></div>
+              <div class="dash-metric"><span>LOAD WATTS</span><strong id="dashWatts">0.0 W</strong></div>
+              <div class="dash-metric"><span>ESP BOARD</span><strong id="dashEspW">0.34 W</strong></div>
+              <div class="dash-metric"><span>ESP STORED WH</span><strong id="dashEspWh">0.000 Wh</strong></div>
+              <div class="dash-metric"><span>EXTRA USED</span><strong id="dashExtraUsed">0.00 hrs</strong></div>
+            </div>
+            <p class="dash-note" id="dashEnergyFormula" style="margin-top:12px;">
+              Ola 4.0 kWh Pack &bull; Only actual consumed runtime counts toward Extra Usage hours.
+            </p>
+          </article>
+
+          <!-- Card 3: Vercel Token-Echo Connectivity & 1h Router Watchdog -->
+          <article class="prism-surface dash-card">
+            <div class="dash-card-head">
+              <span class="node-tag">VERCEL TOKEN WATCHDOG &amp; 1H ROUTER RECOVERY</span>
+              <span id="dashTokenBadge" class="dash-badge badge-idle">CHECKING</span>
+            </div>
+            <div class="dash-kv-grid mono">
+              <div class="dash-kv"><span>ECHO TOKEN</span><strong id="dashEchoToken">--</strong></div>
+              <div class="dash-kv"><span>LAST HEARTBEAT</span><strong id="dashHbAge">--</strong></div>
+              <div class="dash-kv"><span>SIGNAL RSSI</span><strong id="dashRssi">-- dBm</strong></div>
+              <div class="dash-kv"><span>1H ROUTER RETRY</span><strong id="dashRouterRetry">Standby</strong></div>
+            </div>
+            <div style="margin-top:14px;">
+              <span class="node-tag" style="display:block; margin-bottom:6px;">APP &amp; ESP ACTIVITY STREAM</span>
+              <div id="dashEventsList" class="dash-events mono">
+                <div class="dash-event-row">Waiting for live events from App or ESP8266...</div>
+              </div>
+            </div>
+          </article>
+        </div>
       </section>
 
       <!-- How It Works Section -->
@@ -626,6 +711,125 @@
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
+
+      // 6. Poll Live Telemetry & Vercel Heartbeat Watchdog every 4s for Apple Glassy Prism Dashboard
+      function fmtHMS(sec) {
+        sec = Math.max(0, Math.floor(sec || 0));
+        const d = Math.floor(sec / 86400);
+        const h = Math.floor((sec % 86400) / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        const p = (n) => String(n).padStart(2, "0");
+        return `${p(d)}d : ${p(h)}h : ${p(m)}m : ${p(s)}s`;
+      }
+
+      async function pollLiveDashboard() {
+        try {
+          const [tRes, hRes] = await Promise.all([
+            fetch("/api/telemetry?t=" + Date.now(), { cache: "no-store" }),
+            fetch("/api/heartbeat?t=" + Date.now(), { cache: "no-store" })
+          ]);
+          const tData = tRes.ok ? await tRes.json() : null;
+          const hData = hRes.ok ? await hRes.json() : null;
+          const tel = tData && tData.telemetry ? tData.telemetry : null;
+          const hb = (hData && hData.heartbeat) || (tData && tData.heartbeat) || {};
+          const issue = Boolean((hData && hData.connectivityIssue) || hb.connectivityIssue);
+
+          const dashConnBadge = document.getElementById("dashConnBadge");
+          const dashConnText = document.getElementById("dashConnText");
+          if (dashConnBadge && dashConnText) {
+            dashConnBadge.classList.toggle("offline", issue || !tel);
+            dashConnText.textContent = issue
+              ? "CONNECTIVITY ISSUE DETECTED • 1H ROUTER RECOVERY ARMED"
+              : (tel ? "LIVE SYNCED FROM APP / ESP8266" : "VERCEL SERVER READY (AWAITING FIRST SYNC)");
+          }
+
+          const tokenBadge = document.getElementById("dashTokenBadge");
+          if (tokenBadge) {
+            tokenBadge.textContent = issue ? "FAULT / OFFLINE" : (hb.echoToken ? "TOKEN VERIFIED" : "STANDBY");
+            tokenBadge.className = "dash-badge " + (issue ? "badge-danger" : "badge-idle");
+          }
+          const elTok = document.getElementById("dashEchoToken");
+          const elAge = document.getElementById("dashHbAge");
+          const elRssi = document.getElementById("dashRssi");
+          const elRtr = document.getElementById("dashRouterRetry");
+          if (elTok) elTok.textContent = hb.echoToken ? String(hb.echoToken).slice(0, 16) : "--";
+          if (elAge) elAge.textContent = (hb.ageSec !== null && hb.ageSec !== undefined) ? `${hb.ageSec}s ago` : (hb.lastHeartbeatEpoch ? "Just now" : "No sync yet");
+          if (elRssi) elRssi.textContent = hb.rssi ? `${hb.rssi} dBm` : "-- dBm";
+          if (elRtr) {
+            const nxt = parseInt((hData && hData.nextRouterRecoveryInSec) || 0, 10) || 0;
+            elRtr.textContent = issue && nxt > 0 ? `In ${Math.ceil(nxt / 60)} min` : "Standby (Online)";
+          }
+
+          const evList = document.getElementById("dashEventsList");
+          const events = (tData && Array.isArray(tData.events)) ? tData.events : [];
+          if (evList && events.length > 0) {
+            evList.innerHTML = events.slice(0, 8).map((ev) => {
+              const dt = new Date((ev.ts || 0) * 1000).toLocaleTimeString();
+              return `<div class="dash-event-row"><strong>[${dt}] ${String(ev.tag || "SYNC")}</strong> — ${String(ev.detail || "")} <em>(${String(ev.actor || "System")})</em></div>`;
+            }).join("");
+          }
+
+          if (tel) {
+            const mode = tel.mode || "IDLE";
+            const badge = document.getElementById("dashRelayBadge");
+            const clock = document.getElementById("dashCountdownClock");
+            const rem = mode === "RELAY_ON" ? (tel.onRemainingSec || 0) : (mode === "LOCKOUT" ? (tel.lockoutRemainingSec || 0) : 0);
+            if (clock) {
+              clock.textContent = fmtHMS(rem);
+              clock.className = "dash-clock-box mono " + (mode === "LOCKOUT" ? "is-blue" : (mode === "RELAY_ON" ? "is-amber" : "is-emerald"));
+            }
+            if (badge) {
+              badge.textContent = mode === "LOCKOUT" ? "BLUE COOLDOWN" : (mode === "RELAY_ON" ? "RELAY ON" : "READY (IDLE)");
+              badge.className = "dash-badge " + (mode === "LOCKOUT" ? "badge-blue" : (mode === "RELAY_ON" ? "badge-amber" : "badge-idle"));
+            }
+            const note = document.getElementById("dashScheduleNote");
+            if (note) note.textContent = tel.scheduleNote || `Last synced via ${tel.source || "App"}`;
+
+            const pBank = document.getElementById("dashPowerBank");
+            const sil = document.getElementById("dashSilentState");
+            const clk = document.getElementById("dashClockStr");
+            const wr = document.getElementById("dashWifiRange");
+            if (pBank) {
+              const pbSec = parseInt(tel.powerBankRemainingSec !== undefined ? tel.powerBankRemainingSec : (tel.sundayRemainingSec || 0), 10) || 0;
+              pBank.textContent = `${(pbSec / 3600).toFixed(2)} hrs`;
+            }
+            if (sil) sil.textContent = tel.silentMode ? "MUTED (Silent)" : "Sound Active";
+            if (clk) clk.textContent = `${tel.dayOfWeek || ""} ${tel.currentDateStr || "--"}`.trim();
+            if (wr) wr.textContent = `Lvl ${tel.wifiRangeLevel || 2}/10 (${tel.wifiTxPowerDbm || "2.0"} dBm)`;
+
+            const wq = tel.weeklyQuota || {};
+            const usedH = parseFloat(wq.usedHours !== undefined ? wq.usedHours : ((wq.usedSec || 0) / 3600));
+            const quotaH = parseFloat(wq.quotaHours || 7.0);
+            const isOver = Boolean(wq.overUsage || usedH > quotaH);
+            const qTxt = document.getElementById("dashQuotaText");
+            const qFill = document.getElementById("dashQuotaFill");
+            if (qTxt) qTxt.textContent = isOver ? `${usedH.toFixed(2)} / ${quotaH.toFixed(1)}h (OVER RED)` : `${usedH.toFixed(2)} / ${quotaH.toFixed(1)} hrs`;
+            if (qFill) {
+              qFill.style.width = `${isOver ? 100 : Math.min(100, Math.round((usedH / Math.max(0.1, quotaH)) * 100))}%`;
+              qFill.className = "dash-quota-fill" + (isOver ? " is-over" : "");
+            }
+
+            const pm = tel.powerMetrics || {};
+            const ep = tel.espPower || {};
+            const an = tel.analytics || {};
+            const ev = tel.evEnergy || {};
+            const setTxt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+            setTxt("dashVolts", `${Number(pm.voltageV || 230).toFixed(1)} V`);
+            setTxt("dashAmps", `${Number(pm.currentA || 0).toFixed(2)} A`);
+            setTxt("dashWatts", `${Number(pm.wattsW || 0).toFixed(1)} W`);
+            setTxt("dashEspW", `${Number(ep.espWatts || 0.34).toFixed(2)} W`);
+            setTxt("dashEspWh", `${Number(ep.espTotalWh || 0).toFixed(3)} Wh`);
+            setTxt("dashExtraUsed", `${Number(ev.extraHoursWeek || ((an.extraTimeUsedSeconds || 0) / 3600)).toFixed(2)} hrs`);
+            setTxt("dashCyclesBadge", `${an.totalCyclesCount || an.totalCycles || 0} Cycles`);
+          }
+        } catch (ignored) {}
+      }
+
+      const refBtn = document.getElementById("dashRefreshBtn");
+      if (refBtn) refBtn.addEventListener("click", pollLiveDashboard);
+      pollLiveDashboard();
+      setInterval(pollLiveDashboard, 5000);
     })();
   </script>
 </body>

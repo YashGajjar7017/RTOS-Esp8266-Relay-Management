@@ -113,7 +113,10 @@ public:
   uint32_t getWeeklyUsedSec() const { return _sundayChargedSec; }
   uint32_t getWeeklyQuotaSec() const;
   uint32_t getWeeklyOverUsageSec() const;
+  uint32_t getPowerBankRemainingSec() const { return getPendingSundaySec() + _extraTimeRemainingSec; }
   bool isWeeklyOverUsage() const { return _sundayChargedSec > getWeeklyQuotaSec(); }
+  void setSilentMode(bool silent, const char* source = "APP");
+  bool isSilentMode() const { return _buzzerSilentMode; }
   void recordAuthorActivity(const char* author, bool isTrigger = false);
   static float wifiRangeLevelToDbm(uint8_t level);
   void setWifiRangeLevel(uint8_t level, const char* source = "APP");
@@ -259,6 +262,8 @@ private:
   bool _otaPort500Enabled;
   bool _otaInProgress;
   bool _ntpVerified;
+  bool _buzzerSilentMode;
+  bool _isPowerBankSession;
   char _timeSource[20];
   uint32_t _wdtFeedCount;
   uint32_t _wdtRecoveries;
