@@ -104,7 +104,7 @@ bool CloudClient::connectMqtt() {
 
   // Wait briefly for CONNACK while keeping SoftAP HTTP server responsive (prevents AP 10s disconnect!)
   unsigned long waitStart = millis();
-  while (_tcp.available() < 4 && (millis() - waitStart) < 1200) {
+  while (_tcp.available() < 4 && (millis() - waitStart) < 1800) {
     webServerAPI.handleClient();
     delay(5);
   }
@@ -169,28 +169,40 @@ bool CloudClient::mqttPublish(const char* topic, const String& payload, bool ret
   if (!_mqttConnected || !_tcp.connected()) return false;
   uint16_t tLen = strlen(topic);
   uint32_t pLen = payload.length();
+  if (pLen == 0) return false;
   uint32_t remLen = 2 + tLen + pLen;
 
   uint8_t hdr[6];
   hdr[0] = 0x30 | (retain ? 0x01 : 0x00);
   size_t rlBytes = encodeRemainingLength(&hdr[1], remLen);
 
-  _tcp.write(hdr, 1 + rlBytes);
+  if (_tcp.write(hdr, 1 + rlBytes) != (1 + rlBytes)) return false;
   uint8_t tLenBuf[2] = { (uint8_t)(tLen >> 8), (uint8_t)(tLen & 0xFF) };
-  _tcp.write(tLenBuf, 2);
-  _tcp.write((const uint8_t*)topic, tLen);
+  if (_tcp.write(tLenBuf, 2) != 2) return false;
+  if (_tcp.write((const uint8_t*)topic, tLen) != tLen) return false;
 
-  // Stream payload in chunks for ESP8266 TCP stability while pumping SoftAP HTTP
+  // Stream payload in small chunks with brief LwIP yield retries so AP traffic never falsely kills MQTT
   const uint8_t* ptr = (const uint8_t*)payload.c_str();
   size_t sent = 0;
+  uint8_t zeroRetries = 0;
   while (sent < pLen) {
-    size_t chunk = (pLen - sent > 512) ? 512 : (pLen - sent);
+    if (!_tcp.connected()) break;
+    size_t chunk = (pLen - sent > 256) ? 256 : (pLen - sent);
     size_t written = _tcp.write(ptr + sent, chunk);
-    if (written == 0) break;
+    if (written == 0) {
+      zeroRetries++;
+      if (zeroRetries > 6) break;
+      webServerAPI.handleClient();
+      delay(4);
+      yield();
+      continue;
+    }
+    zeroRetries = 0;
     sent += written;
     webServerAPI.handleClient();
     yield();
   }
+  _tcp.flush();
   return (sent == pLen);
 }
 
@@ -208,8 +220,10 @@ void CloudClient::sendPingReq() {
 
 void CloudClient::publishTelemetryNow() {
   if (!_mqttConnected || !_tcp.connected()) return;
-  // Pass includeLogs=false so Serial/Syslogs stay Local AP only!
-  String json = stateManager.getStatusJson(nullptr, nullptr, false);
+  if (ESP.getFreeHeap() < 4800) return;
+  // Use ultra-lean <1.3 KB Cloud JSON (Serial/Syslogs stay Local AP only, minimal heap churn!)
+  String json = stateManager.getCloudStatusJson();
+  if (json.length() == 0) return;
   String topic = String(MQTT_TOPIC_PREFIX) + "/telemetry";
   if (!mqttPublish(topic.c_str(), json, true)) {
     Serial.println(F("[CLOUD-MQTT] Telemetry publish failed -> Resetting socket for clean reconnect"));

@@ -953,6 +953,11 @@ void StateManager::syncDateTime(uint32_t epochSec, int32_t tzOffsetSec, const ch
     }
   } else if (isNtp) {
     addSystemLog("NTP_UPG", (String("Internet NTP updated phone clock: ") + getCurrentDateStr()).c_str());
+    if (strstr(_scheduleNote, "Waiting") != nullptr) {
+      recalculateScheduleOnTimeSync(hadStored && stored.valid, stored.targetEndEpoch, stored.savedLockoutEndEpoch);
+    }
+  } else if (strstr(_scheduleNote, "Waiting") != nullptr) {
+    recalculateScheduleOnTimeSync(hadStored && stored.valid, stored.targetEndEpoch, stored.savedLockoutEndEpoch);
   }
   markPersistPending();
 }
@@ -2109,7 +2114,7 @@ void StateManager::getDayAllocationSummary(char* outBuf, size_t maxLen) const {
 }
 
 String StateManager::getStatusJson(const char* currentUsername, const char* userRole, bool includeLogs) {
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(2560);
 
   // Primary Channel 1 telemetry for legacy UI & cloud compatibility
   doc["mode"] = getRelayModeString(1);
@@ -2405,7 +2410,192 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   }
 
   String output;
-  output.reserve(2100);
+  output.reserve(1900);
+  serializeJson(doc, output);
+  return output;
+}
+
+String StateManager::getCloudStatusJson() {
+  DynamicJsonDocument doc(1792);
+
+  doc["mode"] = getRelayModeString(1);
+  doc["lockdownEnabled"] = (bool)ENABLE_LOCKDOWN_COOLDOWN;
+  doc["relayActive"] = _relays[0].relayActive;
+  doc["touchActive"] = isTouchAllowed();
+  doc["chargingAllowed"] = isChargingAllowed();
+  doc["lockoutActive"] = isLockoutActive();
+  doc["onRemainingSec"] = _relays[0].onRemainingSec;
+  doc["totalOnSec"] = _relays[0].totalOnSec;
+  doc["lockoutRemainingSec"] = _relays[0].lockoutRemainingSec;
+  doc["totalLockoutSec"] = _relays[0].totalLockoutSec;
+  doc["uptimeSeconds"] = _uptimeSeconds;
+  doc["version"] = FIRMWARE_VERSION;
+  doc["sirenActive"] = _sirenActive;
+  doc["sirenRemainingSec"] = getSirenRemainingSec();
+  doc["tamperAlert"] = _hasPendingAlert;
+  if (_hasPendingAlert) doc["alertMessage"] = _alertMsg;
+
+  doc["timeSynced"] = _timeSynced;
+  doc["waitingForTimeSync"] = !_timeSynced;
+  doc["currentEpoch"] = _currentEpoch;
+  doc["tzOffsetSec"] = _tzOffsetSec;
+  doc["currentDateStr"] = getCurrentDateStr();
+  doc["dayOfWeek"] = getDayOfWeekName();
+  doc["sundayScheduleEnabled"] = _sundayScheduleEnabled;
+  doc["targetEndEpoch"] = _targetEndEpoch;
+  doc["isExtraTimeSession"] = _isExtraTimeSession;
+  doc["extraTimeRemainingSec"] = _extraTimeRemainingSec;
+  doc["extraTimeTotalSec"] = _extraTimeTotalSec;
+  doc["extraGrantedBy"] = _extraGrantedBy;
+  doc["scheduleNote"] = _scheduleNote;
+  if (_timeSynced && _targetEndEpoch > 1700000000UL) {
+    char targetBuf[28];
+    formatLocalDateTime(_targetEndEpoch, _tzOffsetSec, targetBuf, sizeof(targetBuf));
+    doc["targetEndDateStr"] = targetBuf;
+  } else {
+    doc["targetEndDateStr"] = "Pending Time Sync";
+  }
+
+  LivePowerSnapshot snap = getLivePowerSnapshot();
+  JsonObject evObj = doc.createNestedObject("evEnergy");
+  float baseHrs = (_relays[0].onHours > 0.1f) ? _relays[0].onHours : OLA_BASE_CHARGE_HOURS;
+  float chargerKw = snap.chargerKw;
+  float extraHrsWeek = (float)_weeklyExtraUsedSec / 3600.0f;
+  evObj["batteryKwh"] = serialized(String(OLA_BATTERY_KWH, 1));
+  evObj["baseChargeHours"] = serialized(String(baseHrs, 1));
+  evObj["chargerKw"] = serialized(String(chargerKw, 3));
+  evObj["extraHoursWeek"] = serialized(String(extraHrsWeek, 2));
+  evObj["totalWeekHours"] = serialized(String(baseHrs + extraHrsWeek, 2));
+  evObj["baseKwh"] = serialized(String(OLA_BATTERY_KWH, 2));
+  evObj["extraKwhWeek"] = serialized(String(extraHrsWeek * chargerKw, 2));
+  evObj["totalWeekKwh"] = serialized(String(OLA_BATTERY_KWH + (extraHrsWeek * chargerKw), 2));
+  evObj["liveSessionKwh"] = serialized(String(snap.sessionKwh, 3));
+
+  JsonObject pwrObj = doc.createNestedObject("powerMetrics");
+  pwrObj["voltageV"] = serialized(String(snap.voltageV, 1));
+  pwrObj["currentA"] = serialized(String(snap.currentA, 2));
+  pwrObj["wattsW"] = serialized(String(snap.wattsW, 1));
+  pwrObj["powerFactor"] = serialized(String(snap.powerFactor, 2));
+  pwrObj["sessionWh"] = serialized(String(snap.sessionWh, 1));
+  pwrObj["sessionKwh"] = serialized(String(snap.sessionKwh, 3));
+
+  const MonthlyAnalytics& an = storageDB.getAnalytics();
+  float espStoredWh = an.espTotalWh + (an.espWattSecAcc / 3600.0f);
+  JsonObject espPwr = doc.createNestedObject("espPower");
+  espPwr["vinVolts"] = serialized(String(snap.espVinVolts, 2));
+  espPwr["coreVolts"] = serialized(String(snap.espCoreVolts, 2));
+  espPwr["espWatts"] = serialized(String(snap.espWatts, 2));
+  espPwr["espTotalWh"] = serialized(String(espStoredWh, 3));
+
+  JsonObject schedObj = doc.createNestedObject("autoSched");
+  schedObj["enabled"] = _autoSchedEnabled;
+  schedObj["day"] = _autoSchedDay;
+  schedObj["hour"] = _autoSchedHour;
+  schedObj["minute"] = _autoSchedMin;
+  schedObj["stopHour"] = _autoSchedStopHour;
+  schedObj["stopMin"] = _autoSchedStopMin;
+  schedObj["startEpoch"] = _autoSchedStartEpoch;
+  schedObj["endEpoch"] = _autoSchedEndEpoch;
+
+  doc["sundayPendingExt"] = isWeeklyOverUsage() || _sundayPendingExt;
+  doc["pendingSundaySec"] = getPendingSundaySec();
+  JsonObject wq = doc.createNestedObject("weeklyQuota");
+  uint32_t wqSec = getWeeklyQuotaSec();
+  uint32_t wOverSec = getWeeklyOverUsageSec();
+  wq["usedSec"] = _sundayChargedSec;
+  wq["quotaSec"] = wqSec;
+  wq["remainingSec"] = getPendingSundaySec();
+  wq["overUsageSec"] = wOverSec;
+  wq["overUsage"] = isWeeklyOverUsage();
+  wq["usedHours"] = serialized(String((float)_sundayChargedSec / 3600.0f, 2));
+  wq["quotaHours"] = serialized(String((float)wqSec / 3600.0f, 1));
+  wq["overHours"] = serialized(String((float)wOverSec / 3600.0f, 2));
+
+  doc["wifiRangeLevel"] = _wifiRangeLevel;
+  doc["wifiTxPowerDbm"] = serialized(String(getWifiTxPowerDbm(), 1));
+  doc["silentMode"] = _buzzerSilentMode;
+  doc["powerBankRemainingSec"] = getPowerBankRemainingSec();
+  doc["sundayRemainingSec"] = getPendingSundaySec();
+  doc["todayChargedSec"] = getTodayChargedSec();
+  doc["connectivityFault"] = cloudClient.hasConnectivityIssue();
+  doc["vercelRetries"] = cloudClient.getVercelFailCount();
+  doc["routerRetryInSec"] = cloudClient.getNextRouterRecoverySec();
+
+  doc["wifiRssi"] = WiFi.RSSI();
+  doc["freeHeap"] = ESP.getFreeHeap();
+  doc["mqttConnected"] = cloudClient.isConnected();
+  doc["mqttBroker"] = cloudClient.getActiveBroker();
+  doc["deviceName"] = DEVICE_NAME;
+  doc["ntpVerified"] = _ntpVerified;
+  doc["otaPort500Enabled"] = _otaPort500Enabled;
+  doc["modbusPort"] = MODBUS_TCP_PORT;
+
+  JsonObject cfg = doc.createNestedObject("config");
+  cfg["onHours"] = _relays[0].onHours;
+  cfg["lockoutDays"] = _relays[0].lockoutDays;
+
+  JsonObject wdtObj = doc.createNestedObject("watchdog");
+  wdtObj["hwTimeoutSec"] = WATCHDOG_TIMEOUT_SEC;
+  wdtObj["feeds"] = _wdtFeedCount;
+  wdtObj["recoveries"] = _wdtRecoveries;
+  wdtObj["minHeap"] = _minFreeHeap;
+
+  JsonArray relaysArr = doc.createNestedArray("relays");
+  for (int i = 0; i < _relayCount; i++) {
+    if (!_relays[i].enabled) continue;
+    JsonObject rObj = relaysArr.createNestedObject();
+    rObj["id"] = _relays[i].id;
+    rObj["name"] = _relays[i].name;
+    rObj["pin"] = _relays[i].pin;
+    rObj["onHours"] = _relays[i].onHours;
+    rObj["lockoutDays"] = _relays[i].lockoutDays;
+    rObj["mode"] = getRelayModeString(_relays[i].id);
+    rObj["relayActive"] = _relays[i].relayActive;
+    rObj["onRemainingSec"] = _relays[i].onRemainingSec;
+    rObj["totalOnSec"] = _relays[i].totalOnSec;
+    rObj["lockoutRemainingSec"] = _relays[i].lockoutRemainingSec;
+    rObj["totalLockoutSec"] = _relays[i].totalLockoutSec;
+    rObj["enabled"] = _relays[i].enabled;
+  }
+
+  JsonObject analyticsObj = doc.createNestedObject("analytics");
+  analyticsObj["currentMonth"] = an.currentMonthYear;
+  analyticsObj["totalOnSeconds"] = an.totalOnSeconds;
+  analyticsObj["totalOffSeconds"] = an.totalOffSeconds;
+  analyticsObj["totalCyclesCount"] = an.totalCyclesCount;
+  analyticsObj["extraTimeGrantsCount"] = an.extraTimeGrantsCount;
+  analyticsObj["extraTimeTotalMinutes"] = an.extraTimeTotalMinutes;
+  analyticsObj["extraTimeUsedSeconds"] = an.extraTimeUsedSec;
+  analyticsObj["suspiciousTouchCount"] = an.suspiciousTouchCount;
+  analyticsObj["scheduleFollowed"] = (an.extraTimeUsedSec == 0);
+  analyticsObj["totalOnHours"] = serialized(String((float)an.totalOnSeconds / 3600.0f, 1));
+  analyticsObj["totalOffHours"] = serialized(String((float)an.totalOffSeconds / 3600.0f, 1));
+  analyticsObj["espTotalWh"] = serialized(String(espStoredWh, 3));
+
+  WifiCredentials wcStatus;
+  storageDB.loadWifiCreds(wcStatus);
+  JsonObject ackObj = doc.createNestedObject("ack");
+  ackObj["verified"] = _ackVerified;
+  ackObj["wifiConnected"] = (WiFi.status() == WL_CONNECTED);
+  ackObj["softApSsid"] = wcStatus.apSsid;
+  ackObj["staSsid"] = wcStatus.staSsid;
+  ackObj["staIp"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
+
+  JsonArray usersArr = doc.createNestedArray("users");
+  int uCount = storageDB.getUserCount();
+  if (uCount > 4) uCount = 4;
+  for (int i = 0; i < uCount; i++) {
+    UserRecord u;
+    if (storageDB.getUser(i, u)) {
+      JsonObject uObj = usersArr.createNestedObject();
+      uObj["username"] = u.username;
+      uObj["role"] = u.role;
+      uObj["status"] = u.status;
+    }
+  }
+
+  String output;
+  output.reserve(1350);
   serializeJson(doc, output);
   return output;
 }

@@ -197,8 +197,9 @@ public:
   };
   LivePowerSnapshot getLivePowerSnapshot() const;
 
-  // JSON summary for API and Firebase (includeLogs=false keeps Serial/Syslogs Local AP only)
+  // JSON summary for API and Cloud (getCloudStatusJson keeps MQTT packet < 1.3 KB & avoids ESP heap exhaustion)
   String getStatusJson(const char* currentUsername = nullptr, const char* userRole = nullptr, bool includeLogs = true);
+  String getCloudStatusJson();
 
 private:
   RelayChannel _relays[MAX_RELAYS];

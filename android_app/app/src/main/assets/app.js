@@ -492,6 +492,23 @@ const App = (() => {
     }, 1000);
   }
 
+  function formatDuration(totalSec) {
+    totalSec = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function tickSimulation() {
+    if (!state.simulated) return;
+    updateUI();
+  }
+
   function formatEpochDateTime(epochSec, fallbackDay) {
     try {
       const d = new Date(epochSec * 1000);
@@ -1241,7 +1258,7 @@ const App = (() => {
 
     // 2. Sync to Worldwide MQTT / ESP UPSERT_USER when registering
     if (actionType === 'register' && mqttState.connected) {
-      sendMqttCommand('UPSERT_USER', { username: userObj.username, role: userObj.role, status: 'active' });
+      mqttPublishCommand('UPSERT_USER', { username: userObj.username, role: userObj.role, status: 'active' });
     }
 
     // 3. Sync to Vercel Cloud Server (/api/auth) if configured
@@ -2050,6 +2067,23 @@ const App = (() => {
         if (p.rtrSec !== undefined) state.system.routerRetryInSec = parseInt(p.rtrSec, 10) || 0;
         if (p.txLvl !== undefined) state.system.wifiRangeLevel = Math.max(1, Math.min(10, parseInt(p.txLvl, 10) || 2));
         if (p.txDbm !== undefined) state.system.wifiTxPowerDbm = parseFloat(p.txDbm);
+        state.system.lockoutActive = (state.system.mode === 'LOCKOUT');
+        state.system.touchActive = (state.system.mode === 'IDLE');
+        if (state.system.mode === 'LOCKOUT' && state.system.lockoutRemainingSec <= 0 && state.system.sundayScheduleEnabled && state.system.timeSynced) {
+          state.system.lockoutRemainingSec = getNextSundayCountdownSec();
+        }
+        if (state.system.timeSynced && (!state.system.scheduleNote || String(state.system.scheduleNote).includes('Waiting'))) {
+          const bankSecP = parseInt(state.system.powerBankRemainingSec || 0, 10) || 0;
+          if (state.system.mode === 'LOCKOUT') {
+            state.system.scheduleNote = bankSecP > 60
+              ? `Blue Cooldown Active • Bank Left: ${Math.floor(bankSecP / 3600)}h ${Math.floor((bankSecP % 3600) / 60)}m`
+              : `Blue Cooldown -> ${formatDuration(state.system.lockoutRemainingSec)} until Sunday`;
+          } else if (state.system.mode === 'RELAY_ON') {
+            state.system.scheduleNote = `Relay ON (${formatDuration(state.system.onRemainingSec)} left)`;
+          } else {
+            state.system.scheduleNote = `Ready (${state.system.dayOfWeek || 'Unlocked'})`;
+          }
+        }
         if (p.wUsed !== undefined || p.wQuota !== undefined) {
           const u = parseInt(p.wUsed !== undefined ? p.wUsed : (state.weeklyQuota?.usedSec || 0), 10) || 0;
           const q = parseInt(p.wQuota !== undefined ? p.wQuota : (state.weeklyQuota?.quotaSec || 25200), 10) || 25200;
@@ -2816,7 +2850,7 @@ const App = (() => {
         hideConnNotice();
         const prefix = state.mqttTopicPrefix || 'cyberrelay/yash_gajjar_8266';
         safeMqttSend(ws, mqttBuildSubscribePkt(1, [`${prefix}/telemetry`, `${prefix}/alerts`, `${prefix}/lwt`]));
-        // Allow broker 250ms to register SUBSCRIBE before sending PING_ACK (prevents missing instant reply), plus 1 retry at 1500ms
+        // Allow broker 250ms to register SUBSCRIBE before sending PING_ACK, with retry at 1800ms and 3800ms
         setTimeout(() => {
           if (ws === mqttState.ws && ws.readyState === WebSocket.OPEN && state.connectionMode === 'cloud') {
             safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
@@ -2836,7 +2870,17 @@ const App = (() => {
               timestamp: Math.floor(Date.now() / 1000)
             }), false));
           }
-        }, 1500);
+        }, 1800);
+        setTimeout(() => {
+          if (ws === mqttState.ws && ws.readyState === WebSocket.OPEN && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
+            safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
+              action: 'PING_ACK',
+              cmdId: `ack3_${Date.now()}`,
+              requestedBy: state.currentUser ? state.currentUser.username : 'APP_USER',
+              timestamp: Math.floor(Date.now() / 1000)
+            }), false));
+          }
+        }, 3800);
         if (mqttState._liveAckWatchdog) clearTimeout(mqttState._liveAckWatchdog);
         mqttState._liveAckWatchdog = setTimeout(() => {
           if (ws === mqttState.ws && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
@@ -2846,7 +2890,7 @@ const App = (() => {
             disconnectMqttCloud();
             connectMqttCloud();
           }
-        }, 3500);
+        }, 6500);
         if (mqttState.pingTimer) clearInterval(mqttState.pingTimer);
         mqttState.pingTimer = setInterval(() => {
           if (!mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) return;
@@ -2900,6 +2944,7 @@ const App = (() => {
       }
       if (topic.endsWith('/lwt')) {
         if (data.connectionLost === true || data.online === false) {
+          const wasLost = !!state.cloudConnectionLost;
           state.cloudConnectionLost = true;
           state.connected = false;
           state.cloudConnected = false;
@@ -2910,9 +2955,11 @@ const App = (() => {
             clearTimeout(state._ackTestTimer);
             state._ackTestTimer = null;
           }
-          logConsole('ERR', `⚠️ MQTT LWT Disconnect ACK: ${data.device || 'ESP8266'} lost connection (${data.reason || 'OFFLINE'})`);
-          toast(`⚠️ ${data.device || 'ESP8266'} Cloud Connection Lost (MQTT LWT)!`, 'error');
-          pushNotification('⚠️', 'ESP8266 Cloud Connection Lost', `${data.device || 'CoreRTOS-Node-8266'} disconnected from MQTT broker.`);
+          if (!wasLost) {
+            logConsole('ERR', `⚠️ MQTT LWT Disconnect ACK: ${data.device || 'ESP8266'} lost connection (${data.reason || 'OFFLINE'})`);
+            toast(`⚠️ ${data.device || 'ESP8266'} Cloud Connection Lost (MQTT LWT)!`, 'error');
+            pushNotification('⚠️', 'ESP8266 Cloud Connection Lost', `${data.device || 'CoreRTOS-Node-8266'} disconnected from MQTT broker.`);
+          }
           updateUI();
         } else if (data.online === true) {
           state.cloudConnectionLost = false;
@@ -4267,14 +4314,22 @@ const App = (() => {
   async function sendFirebaseCommand(actionName, extraParams) {
     if (actionName === 'CANCEL') {
       const targetR = getSelectedRelay();
+      const useLock = (state.system.lockdownEnabled !== false);
+      const blueSec = useLock ? getNextSundayCountdownSec() : 0;
       state._forceNextSnap = true;
       state.system.relayActive = false;
       state.system.onRemainingSec = 0;
-      if (state.system.mode === 'RELAY_ON') state.system.mode = 'IDLE';
+      state.system.mode = useLock ? 'LOCKOUT' : 'IDLE';
+      state.system.lockoutActive = useLock;
+      if (useLock) {
+        state.system.lockoutRemainingSec = blueSec;
+        state.system.totalLockoutSec = 7 * 86400;
+      }
       if (targetR) {
         targetR.relayActive = false;
         targetR.onRemainingSec = 0;
-        if (targetR.mode === 'RELAY_ON') targetR.mode = 'IDLE';
+        targetR.mode = state.system.mode;
+        if (useLock) targetR.lockoutRemainingSec = blueSec;
       }
       updateUI();
     } else if (actionName === 'TRIGGER' || actionName === 'RESTART' || actionName === 'RESTART_RELAY') {
@@ -5307,6 +5362,7 @@ const App = (() => {
     syncDetailsToVercel('SILENT_MODE', nextSilent ? 'Buzzer muted (Silent Mode ON)' : 'Buzzer unmuted');
     await executeControlCommand('set_silent_mode', {
       silent: nextSilent,
+      enabled: nextSilent,
       requestedBy: state.currentUser.username,
       relayId: state.selectedRelayId || 1
     });
@@ -6572,31 +6628,38 @@ const App = (() => {
   // UI UPDATE ENGINE
   // ---------------------------------------------------------------------------
   function updateUI() {
-    updateConnectionStatus();
-    updateUserProfile();
-    updateOperationalState();
-    updateRadialGauge();
-    updateExtraTimeBankUI();
-    updateOlaEnergyUI();
-    update4x4WidgetUI();
-    updateHardwareTiles();
-    updateActionButtons();
-    updateAnalyticsDisplay();
-    updateSidebarBadges();
-    updateDiagnosticsDisplay();
-    renderRelayTabs();
-    if (state.activeView === 'settings') renderSettingsRelayCards();
-    updateRelayChannelHeader();
-    if (state.activeView === 'acknowledge') renderAcknowledgeView();
-    else if (state.connectionMode === 'cloud') renderSystemLogs();
+    const safeRun = (fn) => {
+      try {
+        if (typeof fn === 'function') fn();
+      } catch (e) {
+        console.warn('UI update step error:', e);
+      }
+    };
+    safeRun(updateConnectionStatus);
+    safeRun(updateUserProfile);
+    safeRun(updateOperationalState);
+    safeRun(updateRadialGauge);
+    safeRun(updateExtraTimeBankUI);
+    safeRun(updateOlaEnergyUI);
+    safeRun(update4x4WidgetUI);
+    safeRun(updateHardwareTiles);
+    safeRun(updateActionButtons);
+    safeRun(updateAnalyticsDisplay);
+    safeRun(updateSidebarBadges);
+    safeRun(updateDiagnosticsDisplay);
+    safeRun(renderRelayTabs);
+    if (state.activeView === 'settings') safeRun(renderSettingsRelayCards);
+    safeRun(updateRelayChannelHeader);
+    if (state.activeView === 'acknowledge') safeRun(renderAcknowledgeView);
+    else if (state.connectionMode === 'cloud') safeRun(renderSystemLogs);
     if (state.activeView === 'console') {
-      renderLiveConsole();
+      safeRun(renderLiveConsole);
       if (!state._lastSerialFetchMs || (Date.now() - state._lastSerialFetchMs) >= 2000) {
         state._lastSerialFetchMs = Date.now();
         fetchApSerial115200(false);
       }
     }
-    updateConsoleBadges();
+    safeRun(updateConsoleBadges);
   }
 
   function updateExtraTimeBankUI() {
@@ -7576,6 +7639,9 @@ const App = (() => {
       // User Requirement: Blue Cooldown Timer after partial or full charge, preserving remaining Power Bank
       total = r.totalLockoutSec || state.system.totalLockoutSec || (state.config.lockoutDays * 86400) || 1;
       rem = remLock;
+      if (rem <= 0 && state.system.sundayScheduleEnabled && state.system.timeSynced) {
+        rem = getNextSundayCountdownSec();
+      }
       if (rem > total) total = rem;
       strokeColor = 'url(#blueGlow)';
       const remBankSec = getEffectivePowerBankSec();
