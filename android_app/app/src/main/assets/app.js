@@ -590,27 +590,29 @@ const App = (() => {
 
     if (state.currentUser) {
       bindNativeLocalWifi(state.connectionMode === 'local');
-      startPolling();
-      if (state.connectionMode === 'cloud') {
-        // After mobile sleep/idle, zombie WebSocket can still report OPEN even though TCP dropped -> force fresh connect!
-        const staleAck = !state.lastAckMs || (now - state.lastAckMs) > 12000;
-        if (idleGapMs > 4000 || staleAck || !mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) {
-          disconnectMqttCloud();
+      setTimeout(() => {
+        if (!state.currentUser) return;
+        startPolling();
+        if (state.connectionMode === 'cloud') {
+          const staleAck = !state.lastAckMs || (Date.now() - state.lastAckMs) > 15000;
+          if (idleGapMs > 4000 || staleAck || !mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) {
+            disconnectMqttCloud();
+          }
+          connectMqttCloud();
         }
-        connectMqttCloud();
-      }
-      if (!isEspAckReady()) {
-        requestEspAckNow(true);
-      } else {
-        fetchStatus();
-      }
+        if (!isEspAckReady()) {
+          requestEspAckNow(true);
+        } else {
+          fetchStatus();
+        }
+      }, 240);
       // Secondary retry after Android Wi-Fi/radio wake stabilizes so time updates without header click
       setTimeout(() => {
         if (state.currentUser && (!state.connected || !state.system.timeSynced || (Date.now() - (state.lastServerSyncMs || 0)) > 2000)) {
           state._forceNextSnap = true;
           fetchStatus();
         }
-      }, 1200);
+      }, 1500);
     } else {
       fetchStatus();
     }
@@ -1829,13 +1831,13 @@ const App = (() => {
         if (state.connectionMode !== 'cloud') return;
         connectMqttCloud();
         Promise.resolve(fetchStatus()).catch(() => {}).finally(() => scheduleNextPoll());
-      }, 90);
+      }, 260);
       state._ackTestTimer = setTimeout(() => {
         if (!isEspAckReady()) {
           state.ackTesting = false;
           updateUI();
         }
-      }, 9500);
+      }, 12000);
     } else {
       state.cloudConnected = false;
       disconnectMqttCloud();
@@ -1844,17 +1846,29 @@ const App = (() => {
       if (ft) ft.textContent = 'Testing Local AP ACK...';
       updateConnectionModeButtons();
       updateConnectionStatus();
-      // Yield 110ms for Android Wi-Fi process bind, then race fast /api/ping + full /api/status
+      const switchSeq = state._connSwitchSeq;
+      // Yield 240ms for Android Wi-Fi process bind, then race fast /api/ping + full /api/status
       setTimeout(() => {
-        if (state.connectionMode !== 'local') return;
+        if (state.connectionMode !== 'local' || state._connSwitchSeq !== switchSeq) return;
         Promise.race([tryFastPingRecovery(), fetchStatus()])
           .catch(() => {})
           .finally(() => {
-            state.ackTesting = false;
+            if (isEspAckReady() || (Date.now() - (state._lastModeClickMs || 0)) > 4000) {
+              state.ackTesting = false;
+            }
             updateUI();
             scheduleNextPoll();
           });
-      }, 110);
+      }, 240);
+      // Safety follow-up retry at 950ms in case Android interface binding was still propagating
+      setTimeout(() => {
+        if (state.connectionMode === 'local' && state._connSwitchSeq === switchSeq && !isEspAckReady()) {
+          tryFastPingRecovery().finally(() => {
+            state.ackTesting = false;
+            updateUI();
+          });
+        }
+      }, 950);
       return;
     }
 
@@ -1910,7 +1924,7 @@ const App = (() => {
       } else {
         const hasIssue = !state.connected || state.consecutiveErrors > 0 || (state.pingMs !== null && state.pingMs > 350);
         const needsClock = !state.system.timeSynced || (state.system.uptimeSeconds < 25);
-        delay = (hasIssue || needsClock) ? 2500 : 4000;
+        delay = (state.consecutiveErrors > 0) ? 1200 : ((hasIssue || needsClock) ? 2500 : 4000);
       }
     }
     state._pollTimerId = setTimeout(async () => {
@@ -1995,7 +2009,7 @@ const App = (() => {
     const reqSeq = state._connSwitchSeq || 0;
     const t0 = performance.now();
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 1600);
+    const tid = setTimeout(() => controller.abort(), 2800);
     try {
       const host = (state.espHost || 'http://192.168.4.1').replace(/\/+$/, '');
       const res = await fetch(`${host}/api/ping`, { method: 'GET', cache: 'no-store', signal: controller.signal });
@@ -2521,12 +2535,11 @@ const App = (() => {
     try {
       const configuredHost = (state.espHost || 'http://192.168.4.1').replace(/\/+$/, '');
       const savedStaIp = localStorage.getItem('cyberrelay_last_sta_ip');
-      // Always try direct SoftAP 192.168.4.1 first when default/AP host, avoiding stale router IP delays
+      // Try active SoftAP 192.168.4.1 first; only try saved LAN IP directly if user explicitly configured a LAN host
       const candidates = ['http://192.168.4.1'];
       if (!candidates.includes(configuredHost)) {
         candidates.push(configuredHost);
-      }
-      if (savedStaIp && savedStaIp !== '0.0.0.0') {
+      } else if (configuredHost !== 'http://192.168.4.1' && savedStaIp && savedStaIp !== '0.0.0.0') {
         const staUrl = `http://${savedStaIp}`;
         if (!candidates.includes(staUrl)) candidates.push(staUrl);
       }
@@ -2538,7 +2551,7 @@ const App = (() => {
       for (const candidate of candidates) {
         if (state.connectionMode !== 'local' || (state._connSwitchSeq || 0) !== reqSeq) return;
         try {
-          data = await tryFetchEspHost(candidate, candidates.length > 1 ? 2400 : 3800);
+          data = await tryFetchEspHost(candidate, candidates.length > 1 ? 2600 : 4200);
           usedHost = candidate;
           break;
         } catch (err) {
@@ -2552,12 +2565,26 @@ const App = (() => {
       state.pingMs = rtt;
 
       if (!data) {
-        // Fallback to compact /api/ping (~600B) so AP connect ALWAYS unlocks live countdown timers cleanly!
+        // Fallback immediately to compact /api/ping (~600B) BEFORE trying stale savedStaIp!
         const pingRecovered = await tryFastPingRecovery();
         if (pingRecovered) {
           state._lastFullStatusAt = 0;
           return;
         }
+        if (savedStaIp && savedStaIp !== '0.0.0.0') {
+          const staUrl = `http://${savedStaIp}`;
+          if (!candidates.includes(staUrl)) {
+            try {
+              data = await tryFetchEspHost(staUrl, 2200);
+              usedHost = staUrl;
+            } catch (err2) {
+              lastErr = err2;
+            }
+          }
+        }
+      }
+
+      if (!data) {
         handleConnectionFailure(lastErr || new Error('Unreachable'), 'Local AP');
         logCloudEvent('ERR', `Local AP error (${candidates.join(' / ')}): ${lastErr ? lastErr.message : 'Timeout'} (${rtt}ms)`);
         return;
@@ -2619,7 +2646,12 @@ const App = (() => {
     _reconnectTimer: null,
     consecutivePrimaryFails: 0,
     lastMqttFrameAt: 0,
-    brokerIdx: 0,
+    brokerIdx: (() => {
+      try {
+        const v = parseInt(localStorage.getItem('cyberrelay_last_mqtt_broker') || '0', 10);
+        return (Number.isFinite(v) && v >= 0) ? (v % 2) : 0;
+      } catch (e) { return 0; }
+    })(),
     rxBuffer: new Uint8Array(0),
     pingTimer: null,
     lastConnectAttempt: 0,
@@ -2758,8 +2790,8 @@ const App = (() => {
     if (state.connectionMode !== 'cloud') return;
     if (state.cloudProvider === 'firebase') return;
     const now = Date.now();
-    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) < 3500) return;
-    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) >= 3500) {
+    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) < 6000) return;
+    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) >= 6000) {
       disconnectMqttCloud();
     }
     if (mqttState.ws && (mqttState.ws.readyState === WebSocket.OPEN || mqttState.ws.readyState === WebSocket.CONNECTING)) return;
@@ -2787,7 +2819,7 @@ const App = (() => {
           disconnectMqttCloud();
           scheduleMqttReconnect(350);
         }
-      }, 3500);
+      }, 6000);
 
       ws.onopen = () => {
         if (mqttState._connectWatchdog) {
@@ -2937,7 +2969,7 @@ const App = (() => {
             disconnectMqttCloud();
             connectMqttCloud();
           }
-        }, 4200);
+        }, 7500);
         if (mqttState.pingTimer) clearInterval(mqttState.pingTimer);
         mqttState.pingTimer = setInterval(() => {
           if (!mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) return;
@@ -3028,6 +3060,7 @@ const App = (() => {
           state.cloudConnected = true;
           state.espHandshakeAck = true;
           state.espHandshakeMode = 'cloud';
+          try { localStorage.setItem('cyberrelay_last_mqtt_broker', String(mqttState.brokerIdx % MQTT_WS_ENDPOINTS.length)); } catch (ignored) {}
           state.ackTesting = false;
           if (state._ackTestTimer) {
             clearTimeout(state._ackTestTimer);
@@ -3174,17 +3207,24 @@ const App = (() => {
 
   function handleConnectionFailure(err, context) {
     state.consecutiveErrors++;
-    // Req 2: Do NOT drop AP on 1-2 transient RF hiccups; tolerate 3+ errors before switching offline
-    if (state.consecutiveErrors >= 3) {
+    const ackAgeMs = state.lastAckMs ? (Date.now() - state.lastAckMs) : 999999;
+    const isLocalGrace = (state.connectionMode === 'local') && state.espHandshakeAck && (state.consecutiveErrors < 5 || ackAgeMs < 15000);
+    if (isLocalGrace) {
+      logCloudEvent('PING', `AP transient delay (${state.consecutiveErrors}/5) -> fast 1.2s recovery without lockout`);
+      updateConnectionStatus();
+      return;
+    }
+    const lockThreshold = (state.connectionMode === 'local') ? 5 : 3;
+    if (state.consecutiveErrors >= lockThreshold) {
       if (state.connected || state.espHandshakeAck) {
         state.connected = false;
         state.espHandshakeAck = false;
         state.espHandshakeMode = '';
-        toast(`${context} connection lost — retrying every 2.5s`, 'error');
+        toast(`${context} connection lost — retrying...`, 'error');
       }
       showConnNotice();
     } else if (state.consecutiveErrors === 1) {
-      logCloudEvent('PING', `Transient ping delay on ${context}; switching to 2.5s recovery...`);
+      logCloudEvent('PING', `Transient ping delay on ${context}; switching to fast recovery...`);
     }
 
     updateUI();
@@ -6230,9 +6270,9 @@ const App = (() => {
         }
       }
 
-      await dbPutOtaBlob('staged_github_fw', { name: `CoreRTOS-v${manifest.version || '4.1.8-B8-20261214-1725'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
+      await dbPutOtaBlob('staged_github_fw', { name: `CoreRTOS-v${manifest.version || '4.1.9-B9-20261214-1755'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
       setStatus(`Downloaded & SHA-256 verified all ${totalParts} GitHub parts (${Math.round(totalLen / 1024)} KB). Flashing to ESP8266 AP...`);
-      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.1.8-B8-20261214-1725'}.bin`, {
+      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.1.9-B9-20261214-1755'}.bin`, {
         transferMode: 'chunks',
         prebuiltParts: partBlobs
       });
@@ -8288,9 +8328,9 @@ const App = (() => {
     try {
       if (window.AndroidNative && typeof window.AndroidNative.getAppVersionInfo === 'function') {
         const info = JSON.parse(window.AndroidNative.getAppVersionInfo() || '{}');
-        badge.textContent = `BUILD #${info.versionCode || 8} • ${info.versionName || 'v4.1.8 (2026-12-14 17:25)'}`;
+        badge.textContent = `BUILD #${info.versionCode || 9} • ${info.versionName || 'v4.1.9 (2026-12-14 17:55)'}`;
       } else {
-        badge.textContent = 'BUILD #8 • 2026-12-14 17:25';
+        badge.textContent = 'BUILD #9 • 2026-12-14 17:55';
       }
     } catch (e) {}
   }
@@ -8299,7 +8339,7 @@ const App = (() => {
     const urlInput = document.getElementById('appApkUpdateUrl');
     if (!urlInput) return;
     if (preset === 'github') {
-      urlInput.value = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.8-b8-20261214-1725/CyberRelay-RTOS.apk';
+      urlInput.value = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.9-b9-20261214-1755/CyberRelay-RTOS.apk';
     } else if (preset === 'vercel') {
       urlInput.value = 'https://rtos-esp-8266-relay-management.vercel.app/CyberRelay-RTOS.apk';
     }
@@ -8329,7 +8369,7 @@ const App = (() => {
   function updateAppFromServer() {
     const urlInput = document.getElementById('appApkUpdateUrl');
     const url = (urlInput && urlInput.value.trim()) ||
-      'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.8-b8-20261214-1725/CyberRelay-RTOS.apk';
+      'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.9-b9-20261214-1755/CyberRelay-RTOS.apk';
     const btn = document.getElementById('btnDirectAppUpdate');
     if (window.AndroidNative && typeof window.AndroidNative.downloadAndInstallApk === 'function') {
       if (typeof window.AndroidNative.canRequestPackageInstalls === 'function' && !window.AndroidNative.canRequestPackageInstalls()) {

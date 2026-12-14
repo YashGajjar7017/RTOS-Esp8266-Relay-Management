@@ -127,10 +127,14 @@ public final class CyberNetHelper {
     }
 
     public static Network findInternetNetwork(Context context) {
-        Network fresh = scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_CELLULAR, true);
-        if (fresh != null) return fresh;
-        if (liveInternetNetwork != null) return liveInternetNetwork;
-        return scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_WIFI, true);
+        Network freshCell = scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_CELLULAR, true);
+        if (freshCell != null) return freshCell;
+        Network freshWifi = scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_WIFI, true);
+        if (freshWifi != null) return freshWifi;
+        // Fallback to Cellular even before Android finishes CAPTIVE_PORTAL validation, NEVER unvalidated SoftAP
+        Network unvalidatedCell = scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_CELLULAR, false);
+        if (unvalidatedCell != null) return unvalidatedCell;
+        return liveInternetNetwork;
     }
 
     private static Network scanSoftApOrWifiNetwork(Context context) {
@@ -177,8 +181,10 @@ public final class CyberNetHelper {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(n);
                 if (caps == null) continue;
                 if (requireInternet) {
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            && (transport == NetworkCapabilities.TRANSPORT_WIFI || caps.hasTransport(transport))) {
+                    boolean hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                    boolean validated = (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+                            || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    if (hasNet && validated && caps.hasTransport(transport)) {
                         return n;
                     }
                 } else if (caps.hasTransport(transport)) {

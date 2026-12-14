@@ -11,12 +11,15 @@ CloudClient cloudClient;
 
 CloudClient::CloudClient() :
   _mqttConnected(false),
+  _mqttConnecting(false),
   _useFallback(false),
+  _initialUsersPending(false),
   _primaryFailCount(0),
   _vercelFailCount(0),
   _connectivityIssue(false),
   _staPaused(false),
   _staAttemptEndMs(90000UL),
+  _mqttConnectStartMs(0),
   _lastConnectAttemptMs(0),
   _lastPublishMs(0),
   _lastPingMs(0),
@@ -48,14 +51,35 @@ bool CloudClient::connectMqtt() {
   if (WiFi.status() != WL_CONNECTED) return false;
   if (ESP.getFreeHeap() < 8000) return false;
   _tcp.stop();
+  _mqttConnected = false;
+  _mqttConnecting = false;
 
-  // Always prefer Primary broker (emqx, matching app.js) to prevent split-brain; fall back after 2 failures
+  // Prefer Primary broker (emqx) while primary fails < 2; switch to fallback cleanly without rapid flip-flop
   if (_primaryFailCount < 2) {
     _useFallback = false;
   }
   const char* broker = _useFallback ? MQTT_BROKER_FALLBACK : MQTT_BROKER_PRIMARY;
-  _tcp.setTimeout(600);
-  if (!_tcp.connect(broker, MQTT_BROKER_PORT)) {
+  static IPAddress s_primaryIp, s_fallbackIp;
+  IPAddress& cachedIp = _useFallback ? s_fallbackIp : s_primaryIp;
+
+  _tcp.setTimeout(350);
+  bool tcpOk = false;
+  if (cachedIp != IPAddress(0, 0, 0, 0)) {
+    tcpOk = _tcp.connect(cachedIp, MQTT_BROKER_PORT);
+    if (!tcpOk) {
+      cachedIp = IPAddress(0, 0, 0, 0); // Cache invalidated -> re-resolve next try
+    }
+  }
+  if (!tcpOk) {
+    IPAddress resolved;
+    if (WiFi.hostByName(broker, resolved) && resolved != IPAddress(0, 0, 0, 0)) {
+      cachedIp = resolved;
+      tcpOk = _tcp.connect(resolved, MQTT_BROKER_PORT);
+    } else {
+      tcpOk = _tcp.connect(broker, MQTT_BROKER_PORT);
+    }
+  }
+  if (!tcpOk) {
     Serial.printf_P(PSTR("[CLOUD-MQTT] TCP connect failed to %s:%d\n"), broker, MQTT_BROKER_PORT);
     if (!_useFallback) {
       _primaryFailCount++;
@@ -79,7 +103,7 @@ bool CloudClient::connectMqtt() {
     0x00, 0x04, 'M', 'Q', 'T', 'T',
     0x04,       // Protocol level 4 (3.1.1)
     0x26,       // Clean session + Will Flag + Will Retain
-    0x00, 0x3C  // Keepalive 60s (prevents premature broker drops during Wi-Fi/SoftAP bursts)
+    0x00, 0x3C  // Keepalive 60s
   };
   uint16_t cidLen = clientId.length();
   uint16_t wtLen = lwtTopic.length();
@@ -104,18 +128,43 @@ bool CloudClient::connectMqtt() {
   writeLenStr(lwtMsg);
   _tcp.flush();
 
-  // Wait briefly for CONNACK (non-reentrant: let rtosScheduler run WebServer cleanly on return)
-  unsigned long waitStart = millis();
-  while (_tcp.available() < 4 && (millis() - waitStart) < 1200) {
-    ESP.wdtFeed();
-    delay(4);
+  // Wait non-blocking across MqttCloud 45ms ticks so SoftAP Port 80 HTTP stays 100% responsive!
+  _mqttConnecting = true;
+  _mqttConnectStartMs = millis();
+  return finishMqttConnack();
+}
+
+bool CloudClient::finishMqttConnack() {
+  if (!_mqttConnecting) return _mqttConnected;
+  if (!_tcp.connected()) {
+    _mqttConnecting = false;
+    _tcp.stop();
+    if (!_useFallback) {
+      _primaryFailCount++;
+      if (_primaryFailCount >= 2) _useFallback = true;
+    } else {
+      _useFallback = false;
+      _primaryFailCount = 0;
+    }
+    return false;
   }
   if (_tcp.available() < 4) {
-    _tcp.stop();
-    _useFallback = !_useFallback;
+    if ((long)(millis() - _mqttConnectStartMs) >= 1600L) {
+      _mqttConnecting = false;
+      _tcp.stop();
+      if (!_useFallback) {
+        _primaryFailCount++;
+        if (_primaryFailCount >= 2) _useFallback = true;
+      } else {
+        _useFallback = false;
+        _primaryFailCount = 0;
+      }
+      return false;
+    }
     return false;
   }
 
+  _mqttConnecting = false;
   uint8_t ack[4];
   _tcp.read(ack, 4);
   if (ack[0] != 0x20 || ack[3] != 0x00) {
@@ -124,20 +173,19 @@ bool CloudClient::connectMqtt() {
     return false;
   }
 
+  const char* broker = getActiveBroker();
   _mqttConnected = true;
   _primaryFailCount = 0;
+  _connectivityIssue = false;
   _lastRxMs = millis();
   _lastPingMs = millis();
 
   String cmdTopic = String(F(MQTT_TOPIC_PREFIX)) + F("/cmd");
   mqttSubscribe(cmdTopic.c_str());
+  String lwtTopic = String(F(MQTT_TOPIC_PREFIX)) + F("/lwt");
+  String onlineAck = String(F("{\"online\":true,\"connectionLost\":false,\"device\":\"")) + DEVICE_NAME + F("\"}");
+  mqttPublish(lwtTopic.c_str(), onlineAck, true);
   _tcp.flush();
-  unsigned long subWait = millis();
-  while (_tcp.available() == 0 && (millis() - subWait) < 60) {
-    ESP.wdtFeed();
-    delay(2);
-  }
-  handleIncoming();
 
   Serial.printf_P(PSTR("[CLOUD-MQTT] Connected & subscribed on %s!\n"), broker);
   stateManager.addSystemLog("MQTT_OK", (String(F("Worldwide Cloud ONLINE (")) + broker + ")").c_str());
@@ -146,12 +194,9 @@ bool CloudClient::connectMqtt() {
     stateManager.soundAckBuzzer();
   }
 
-  // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained), then trigger clean non-retained telemetry on next tick
-  String onlineAck = String(F("{\"online\":true,\"connectionLost\":false,\"device\":\"")) + DEVICE_NAME + F("\"}");
-  mqttPublish(lwtTopic.c_str(), onlineAck, true);
-
-  _lastPublishMs = 0;
-  stateManager.setTelemetryDirty();
+  // Allow SUBSCRIBE + LWT TCP buffers 260ms to drain cleanly before sending initial telemetry frame
+  _initialUsersPending = true;
+  _lastPublishMs = millis() - (MQTT_SYNC_INTERVAL_MS - 260UL);
   return true;
 }
 
@@ -200,9 +245,9 @@ bool CloudClient::mqttPublish(const char* topic, const String& payload, bool ret
     size_t written = _tcp.write(ptr + sent, chunk);
     if (written == 0) {
       zeroRetries++;
-      if (zeroRetries > 40) break; // Up to ~160ms for LwIP TCP_SND_BUF drain across AP/STA radio share
+      if (zeroRetries > 220) break; // Up to ~660ms for LwIP TCP_SND_BUF drain over WAN
       ESP.wdtFeed();
-      delay(4);
+      delay(3);
       yield();
       continue;
     }
@@ -227,20 +272,22 @@ void CloudClient::sendPingReq() {
   _tcp.flush();
 }
 
-void CloudClient::publishTelemetryNow() {
+void CloudClient::publishTelemetryNow(bool forceUsers) {
   if (!_mqttConnected || !_tcp.connected()) return;
   if (ESP.getFreeHeap() < 6000) return;
   bool dirty = stateManager.hasTelemetryDirty();
-  // Compact <1.0 KB Cloud JSON (dirty/command packets retain + include users; 6s heartbeats run lean non-retained)
-  String json = stateManager.getCloudStatusJson(dirty);
+  bool includeUsers = forceUsers || _initialUsersPending;
+  String json = stateManager.getCloudStatusJson(includeUsers);
   if (json.length() == 0) return;
   String topic = String(F(MQTT_TOPIC_PREFIX)) + F("/telemetry");
+  // Keep PING_ACK & routine ticks non-retained so subscribers never discard live replies
   if (!mqttPublish(topic.c_str(), json, dirty)) {
     Serial.println(F("[CLOUD-MQTT] Telemetry publish failed -> Resetting socket for clean reconnect"));
     _mqttConnected = false;
     _tcp.stop();
     return;
   }
+  _initialUsersPending = false;
   if (dirty) stateManager.clearTelemetryDirty();
 }
 
@@ -280,10 +327,10 @@ void CloudClient::probeVercelToken() {
   }
   String tok = String(F("av_")) + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);
   WiFiClient client;
-  client.setTimeout(1500);
+  client.setTimeout(900);
   HTTPClient http;
   http.setReuse(false);
-  http.setTimeout(1500);
+  http.setTimeout(900);
   String url = String(F("http://")) + F(VERCEL_SERVER_HOST) + F("/api/heartbeat?token=") + tok +
                F("&device=") + DEVICE_NAME + F("&rssi=") + String(WiFi.RSSI()) + F("&up=") + String(stateManager.getUptime());
   int code = -1;
@@ -523,7 +570,9 @@ void CloudClient::processCommandPayload(const String& payload) {
     }
   } else if (strcmp_P(action, PSTR("PING_ACK")) == 0) {
     stateManager.setAckVerified(true);
-    stateManager.setTelemetryDirty();
+    // Reply immediately with a compact non-retained live packet (no dirty retain flag / heavy users array)
+    publishTelemetryNow(false);
+    return;
   } else if (strcmp_P(action, PSTR("CHECK_ACK")) == 0 || strcmp_P(action, PSTR("SOUND_ACK")) == 0) {
     stateManager.soundAckBuzzer();
     stateManager.setAckVerified(true);
@@ -634,6 +683,7 @@ void CloudClient::update() {
   //   then re-check router connectivity cleanly every 1 hour (ROUTER_RECONNECT_INTERVAL_MS = 3600000ms).
   if (WiFi.status() != WL_CONNECTED) {
     _mqttConnected = false;
+    _mqttConnecting = false;
     if (!_connectivityIssue) {
       _connectivityIssue = true;
       _staAttemptEndMs = now + 90000UL;
@@ -641,9 +691,9 @@ void CloudClient::update() {
     }
     bool apClientActive = (WiFi.softAPgetStationNum() > 0);
     bool inConnectWindow = ((long)(_staAttemptEndMs - now) > 0);
-    // Pause STA channel sweeps promptly after 18s offline if a phone is connected to Local AP
-    // so SoftAP sockets never drop; resume automatically when AP phone disconnects or on 1h check.
-    if (apClientActive && (!inConnectWindow || ((long)(now - (_staAttemptEndMs - 72000UL)) > 0)) && !_staPaused) {
+    // Pause STA channel sweeps after 30s offline if a phone is connected to Local AP
+    // so SoftAP sockets never drop while still giving the router plenty of boot time to associate.
+    if (apClientActive && (!inConnectWindow || ((long)(now - (_staAttemptEndMs - 60000UL)) > 0)) && !_staPaused) {
       _staPaused = true;
       WiFi.setAutoReconnect(false);
       WiFi.disconnect(false);
@@ -700,17 +750,24 @@ void CloudClient::update() {
     }
   }
 
-  // Send Vercel Connectivity Token Probe every 2 min (or retry rapidly 2-3x on fault)
-  unsigned long probeGap = (_vercelFailCount > 0 && _vercelFailCount < 3) ? 10000UL : VERCEL_HEARTBEAT_INTERVAL_MS;
-  if (_lastVercelProbeMs == 0 || (now - _lastVercelProbeMs >= probeGap)) {
+  // Skip blocking Vercel HTTP probe while Local AP phone is browsing or when live MQTT is healthy (< 5m)
+  bool apBusy = (WiFi.softAPgetStationNum() > 0);
+  unsigned long probeGap = (_vercelFailCount > 0 && _vercelFailCount < 3)
+    ? 10000UL
+    : (_mqttConnected ? 300000UL : VERCEL_HEARTBEAT_INTERVAL_MS);
+  if (!apBusy && (_lastVercelProbeMs == 0 || (now - _lastVercelProbeMs >= probeGap))) {
     _lastVercelProbeMs = now;
     probeVercelToken();
   }
 
+  if (_mqttConnecting) {
+    finishMqttConnack();
+    return;
+  }
+
   if (!_mqttConnected || !_tcp.connected()) {
     _mqttConnected = false;
-    // Fast 4s reconnect when Wi-Fi STA is up (8s if SoftAP client active so AP stays crisp)
-    unsigned long retryInterval = (WiFi.softAPgetStationNum() > 0) ? 8000UL : 4000UL;
+    unsigned long retryInterval = apBusy ? 10000UL : 3500UL;
     if (_lastConnectAttemptMs == 0 || (now - _lastConnectAttemptMs >= retryInterval)) {
       _lastConnectAttemptMs = now;
       connectMqtt();

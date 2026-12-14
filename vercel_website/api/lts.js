@@ -13,10 +13,10 @@ module.exports = async (req, res) => {
     return res.status(200).json(JSON.parse(raw));
   } catch (e) {
     return res.status(200).json({
-      channel: 'BUILD_8',
-      version: '4.1.8 (Build #8 • 2026-12-14 17:25)',
-      build: 8,
-      timestamp: '2026-12-14 17:25 IST',
+      channel: 'BUILD_9',
+      version: '4.1.9 (Build #9 • 2026-12-14 17:55)',
+      build: 9,
+      timestamp: '2026-12-14 17:55 IST',
       file: 'CyberRelay-LTS-v4.1.0.bin',
       downloadUrl: '/lts/CyberRelay-LTS-v4.1.0.bin'
     });

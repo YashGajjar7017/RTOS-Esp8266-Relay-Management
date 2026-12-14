@@ -1,4 +1,4 @@
-const DEFAULT_IPA_URL = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.8-b8-20261214-1725/CyberRelay-RTOS.ipa';
+const DEFAULT_IPA_URL = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.9-b9-20261214-1755/CyberRelay-RTOS.ipa';
 
 function escapeXml(str) {
   return String(str || '')

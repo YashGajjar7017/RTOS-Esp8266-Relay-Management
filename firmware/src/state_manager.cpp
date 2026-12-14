@@ -143,13 +143,14 @@ StateManager::StateManager() :
 }
 
 void StateManager::soundHazardAlarm(bool starting) {
-  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); _chimeMode = 0; return; }
   if (_sirenActive) return;
   pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
   _chimeMode = starting ? 1 : 2;
-  _chimeStep = 0;
-  _chimeNextMs = millis();
-  tone(PIN_BUZZER, starting ? 2400 : 2600);
+  _chimeStep = 1; // Step 0 starts immediately below; updateSiren() advances sequentially
+  _chimeNextMs = millis() + 65;
+  tone(PIN_BUZZER, starting ? 1480 : 1976);
 }
 
 void StateManager::soundBuzzer(bool turningOn) {
@@ -157,80 +158,75 @@ void StateManager::soundBuzzer(bool turningOn) {
 }
 
 void StateManager::soundAckBuzzer() {
-  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); _chimeMode = 0; return; }
   if (_sirenActive) return;
   pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
   _chimeMode = 3;
-  _chimeStep = 0;
-  _chimeNextMs = millis();
-  tone(PIN_BUZZER, 2000);
+  _chimeStep = 1;
+  _chimeNextMs = millis() + 60;
+  tone(PIN_BUZZER, 1760);
 }
 
 void StateManager::soundOtaOkBeeps(bool blocking) {
-  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); _chimeMode = 0; return; }
   pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
   if (blocking) {
-    // 3 crisp OK beeps before reboot
-    const int freqs[] = {2200, 2500, 2800};
-    for (int i = 0; i < 3; i++) {
+    // 2 crisp ascending OK beeps before reboot
+    const int freqs[] = {1760, 2637};
+    for (int i = 0; i < 2; i++) {
       tone(PIN_BUZZER, freqs[i]);
-      delay(110);
+      delay(65);
       noTone(PIN_BUZZER);
-      delay(70);
+      digitalWrite(PIN_BUZZER, LOW);
+      delay(30);
     }
-    digitalWrite(PIN_BUZZER, LOW);
     return;
   }
   _sirenActive = false;
   _chimeMode = 3;
-  _chimeStep = 0;
-  _chimeNextMs = millis();
-  tone(PIN_BUZZER, 2200);
+  _chimeStep = 1;
+  _chimeNextMs = millis() + 60;
+  tone(PIN_BUZZER, 1760);
 }
 
 void StateManager::soundOtaFailBeeps(bool blocking) {
-  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); return; }
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); _chimeMode = 0; return; }
   pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
   if (blocking) {
-    // 2 long low beeps for OTA fail
+    const int freqs[] = {784, 587};
     for (int i = 0; i < 2; i++) {
-      tone(PIN_BUZZER, 900);
-      delay(550);
+      tone(PIN_BUZZER, freqs[i]);
+      delay(100);
       noTone(PIN_BUZZER);
-      delay(220);
+      digitalWrite(PIN_BUZZER, LOW);
+      delay(40);
     }
-    digitalWrite(PIN_BUZZER, LOW);
     return;
   }
   _sirenActive = false;
   _chimeMode = 4;
-  _chimeStep = 0;
-  _chimeNextMs = millis();
-  tone(PIN_BUZZER, 900);
+  _chimeStep = 1;
+  _chimeNextMs = millis() + 95;
+  tone(PIN_BUZZER, 784);
 }
 
 void StateManager::soundDroneStartupTune() {
-  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); ESP.wdtFeed(); return; }
+  if (_buzzerSilentMode) { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); _chimeMode = 0; ESP.wdtFeed(); return; }
   pinMode(PIN_BUZZER, OUTPUT);
-  // Drone ESC + Flight Controller Startup Chime:
-  // Part 1: Fast ascending ESC initialization triad (C5 -> E5 -> G5)
-  const int escNotes[] = {523, 659, 784};
-  for (int i = 0; i < 3; i++) {
-    tone(PIN_BUZZER, escNotes[i]);
-    delay(85);
-    noTone(PIN_BUZZER);
-    delay(25);
-  }
-  delay(110);
-
-  // Part 2: High Flight Controller Armed / Telemetry Ready melody (C6 -> E6 -> G6 -> C7 double chirp)
-  tone(PIN_BUZZER, 1047); delay(95); noTone(PIN_BUZZER); delay(20);
-  tone(PIN_BUZZER, 1319); delay(95); noTone(PIN_BUZZER); delay(20);
-  tone(PIN_BUZZER, 1568); delay(125); noTone(PIN_BUZZER); delay(65);
-  tone(PIN_BUZZER, 2093); delay(90); noTone(PIN_BUZZER); delay(55);
-  tone(PIN_BUZZER, 2093); delay(180);
   noTone(PIN_BUZZER);
-  digitalWrite(PIN_BUZZER, LOW);
+  // Crisp, short 3-note controller boot triad (C6 -> E6 -> A6, ~280ms total)
+  static const int notes[] = {1047, 1319, 1760};
+  static const uint16_t durs[] = {65, 65, 95};
+  for (int i = 0; i < 3; i++) {
+    tone(PIN_BUZZER, notes[i]);
+    delay(durs[i]);
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+    if (i < 2) delay(22);
+  }
   ESP.wdtFeed();
 }
 
@@ -238,22 +234,25 @@ void StateManager::triggerSuspiciousAlarm() {
   _hasPendingAlert = true;
   _telemetryDirty = true;
   storageDB.recordSuspiciousTouch();
-  snprintf(_alertMsg, sizeof(_alertMsg), "LOCKDOWN D2 TOUCH PRESSED! 10s Siren Alert (%s)", getCurrentDateStr().c_str());
+  snprintf(_alertMsg, sizeof(_alertMsg), "LOCKDOWN D2 TOUCH PRESSED! Alert (%s)", getCurrentDateStr().c_str());
   addSystemLog("SUSPICIOUS_TOUCH", _alertMsg);
   if (_buzzerSilentMode) {
     _sirenActive = false;
+    _chimeMode = 0;
     noTone(PIN_BUZZER);
     digitalWrite(PIN_BUZZER, LOW);
     Serial.println(F("[SIREN] Tamper logged silently (Silent Mode ON)."));
     return;
   }
   pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
+  _chimeMode = 0;
   _sirenActive = true;
   _sirenStartMillis = millis();
   _sirenLastToggleMillis = millis();
   _sirenPitchHigh = true;
-  tone(PIN_BUZZER, 2500);
-  Serial.println(F("[SIREN] 10-Second Lockdown Touch Alarm ACTIVATED! (SoftAP remains online)"));
+  tone(PIN_BUZZER, 2200);
+  Serial.println(F("[SIREN] 3.5s Lockdown Touch Alarm ACTIVATED! (SoftAP remains online)"));
 }
 
 void StateManager::stopSiren() {
@@ -263,7 +262,7 @@ void StateManager::stopSiren() {
     noTone(PIN_BUZZER);
     digitalWrite(PIN_BUZZER, LOW);
     Serial.println(F("[SIREN] Siren stopped."));
-    addSystemLog("SIREN", "10s Lockdown Touch Siren silenced.");
+    addSystemLog("SIREN", "Lockdown Touch Siren silenced.");
   }
 }
 
@@ -281,10 +280,15 @@ void StateManager::updateSiren() {
       stopSiren();
       return;
     }
-    if (currentMillis - _sirenLastToggleMillis >= 250) {
+    if (currentMillis - _sirenLastToggleMillis >= 160) {
       _sirenLastToggleMillis = currentMillis;
       _sirenPitchHigh = !_sirenPitchHigh;
-      tone(PIN_BUZZER, _sirenPitchHigh ? 2500 : 1200);
+      if (_sirenPitchHigh) {
+        tone(PIN_BUZZER, 2200);
+      } else {
+        noTone(PIN_BUZZER);
+        digitalWrite(PIN_BUZZER, LOW);
+      }
     }
     return;
   }
@@ -300,58 +304,39 @@ void StateManager::updateSiren() {
     persistAllRelays();
   }
 
-  // Non-blocking multi-tone chimes (keeps SoftAP HTTP instant with 0ms delay!)
+  // Deterministic non-blocking chime table (short, crisp, strictly non-overlapping notes)
   if (_chimeMode == 0 || (long)(currentMillis - _chimeNextMs) < 0) return;
 
-  if (_chimeMode == 1 || _chimeMode == 2) {
-    bool startFlag = (_chimeMode == 1);
-    uint8_t sub = _chimeStep % 3;
-    if (_chimeStep >= 9) {
-      noTone(PIN_BUZZER);
-      digitalWrite(PIN_BUZZER, LOW);
-      _chimeMode = 0;
-      return;
-    }
-    if (sub == 0) {
-      tone(PIN_BUZZER, startFlag ? 2400 : 2600);
-      _chimeNextMs = currentMillis + 120;
-    } else if (sub == 1) {
-      tone(PIN_BUZZER, startFlag ? 1400 : 1200);
-      _chimeNextMs = currentMillis + 120;
-    } else {
-      noTone(PIN_BUZZER);
-      digitalWrite(PIN_BUZZER, LOW);
-      _chimeNextMs = currentMillis + 80;
-    }
-    _chimeStep++;
-  } else if (_chimeMode == 3) {
-    static const int ackFreqs[] = {2000, 0, 2400, 0, 2800};
-    static const uint16_t ackDur[] = {85, 50, 85, 50, 120};
-    if (_chimeStep >= 5) {
-      noTone(PIN_BUZZER);
-      digitalWrite(PIN_BUZZER, LOW);
-      _chimeMode = 0;
-      return;
-    }
-    if (ackFreqs[_chimeStep] > 0) tone(PIN_BUZZER, ackFreqs[_chimeStep]);
-    else { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); }
-    _chimeNextMs = currentMillis + ackDur[_chimeStep];
-    _chimeStep++;
-  } else if (_chimeMode == 4) {
-    // 2 long low beeps for OTA failure / error
-    static const int failFreqs[] = {900, 0, 900};
-    static const uint16_t failDur[] = {550, 220, 550};
-    if (_chimeStep >= 3) {
-      noTone(PIN_BUZZER);
-      digitalWrite(PIN_BUZZER, LOW);
-      _chimeMode = 0;
-      return;
-    }
-    if (failFreqs[_chimeStep] > 0) tone(PIN_BUZZER, failFreqs[_chimeStep]);
-    else { noTone(PIN_BUZZER); digitalWrite(PIN_BUZZER, LOW); }
-    _chimeNextMs = currentMillis + failDur[_chimeStep];
-    _chimeStep++;
+  struct BuzzerStep { uint16_t freq; uint16_t durMs; };
+  static const BuzzerStep kOnSteps[]   = { {1480, 65}, {0, 25}, {2217, 85} };
+  static const BuzzerStep kOffSteps[]  = { {1976, 65}, {0, 25}, {1175, 85} };
+  static const BuzzerStep kAckSteps[]  = { {1760, 60}, {0, 30}, {2637, 75} };
+  static const BuzzerStep kFailSteps[] = { {784,  95}, {0, 40}, {587, 110} };
+
+  const BuzzerStep* seq = nullptr;
+  uint8_t len = 3;
+  if (_chimeMode == 1)      seq = kOnSteps;
+  else if (_chimeMode == 2) seq = kOffSteps;
+  else if (_chimeMode == 3) seq = kAckSteps;
+  else if (_chimeMode == 4) seq = kFailSteps;
+  else { _chimeMode = 0; return; }
+
+  if (_chimeStep >= len) {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+    _chimeMode = 0;
+    return;
   }
+  uint16_t f = seq[_chimeStep].freq;
+  uint16_t d = seq[_chimeStep].durMs;
+  if (f > 0) {
+    tone(PIN_BUZZER, f);
+  } else {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
+  _chimeNextMs = currentMillis + d;
+  _chimeStep++;
 }
 
 static void sanitizeLogText(const char* src, char* dst, size_t maxLen) {
@@ -2442,7 +2427,7 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
 }
 
 String StateManager::getCloudStatusJson(bool includeUsers) {
-  DynamicJsonDocument doc(includeUsers ? 1408 : 1152);
+  DynamicJsonDocument doc(includeUsers ? 1792 : 1280);
 
   doc["mode"] = getRelayModeString(1);
   doc["lockdownEnabled"] = (bool)ENABLE_LOCKDOWN_COOLDOWN;

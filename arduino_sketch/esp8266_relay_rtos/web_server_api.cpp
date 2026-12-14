@@ -541,7 +541,7 @@ void WebServerAPI::sendJsonResponse(int code, const String& json) {
   const char* ptr = json.c_str();
   size_t sent = 0;
   while (sent < totalLen) {
-    size_t chunk = (totalLen - sent > 512) ? 512 : (totalLen - sent);
+    size_t chunk = (totalLen - sent > 1024) ? 1024 : (totalLen - sent);
     _server.sendContent(ptr + sent, chunk);
     sent += chunk;
     yield();

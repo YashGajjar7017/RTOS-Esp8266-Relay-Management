@@ -71,7 +71,7 @@
 #define MIN_SAFE_HEAP_BYTES       5200     // Software Watchdog heap floor protection
 #define TIME_WIFI_PRIORITY_SEC    10       // Priority 1: allow Wi-Fi NTP 10s before falling back to Phone AP time
 
-#define SIREN_DURATION_MS         10000    // 10 seconds alarm if disabled D2 touch pressed in lockdown
+#define SIREN_DURATION_MS         3500     // 3.5 second crisp tamper alarm if disabled D2 touch pressed in lockdown
 #define PERSIST_INTERVAL_MS       120000   // Background Flash checkpoint every 2 min (state changes still save on demand)
 
 // -------------------------------------------------------------------------
@@ -203,4 +203,4 @@
 #define MAX_USERS                 6
 #define INCODE_MASTER_OTP         "170826" // Built-in in-code Admin / Offline verification OTP
 #define INCODE_OPERATOR_OTP       "202607" // Built-in in-code Operator fallback OTP
-#define FIRMWARE_VERSION          "v4.1.8 B8 2026-12-14 17:25"
+#define FIRMWARE_VERSION          "v4.1.9 B9 2026-12-14 17:55"

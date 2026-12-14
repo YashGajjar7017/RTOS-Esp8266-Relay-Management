@@ -11,8 +11,8 @@ public:
 
   bool isConnected() const { return _mqttConnected; }
   const char* getActiveBroker() const { return _useFallback ? MQTT_BROKER_FALLBACK : MQTT_BROKER_PRIMARY; }
-  void publishTelemetryNow();
-  void stopForOta() { _tcp.stop(); _mqttConnected = false; }
+  void publishTelemetryNow(bool forceUsers = false);
+  void stopForOta() { _tcp.stop(); _mqttConnected = false; _mqttConnecting = false; }
   bool hasConnectivityIssue() const { return _connectivityIssue; }
   uint8_t getVercelFailCount() const { return _vercelFailCount; }
   uint32_t getNextRouterRecoverySec() const;
@@ -20,12 +20,15 @@ public:
 private:
   WiFiClient _tcp;
   bool _mqttConnected;
+  bool _mqttConnecting;
   bool _useFallback;
+  bool _initialUsersPending;
   uint8_t _primaryFailCount;
   uint8_t _vercelFailCount;
   bool _connectivityIssue;
   bool _staPaused;
   unsigned long _staAttemptEndMs;
+  unsigned long _mqttConnectStartMs;
   unsigned long _lastConnectAttemptMs;
   unsigned long _lastPublishMs;
   unsigned long _lastPingMs;
@@ -35,6 +38,7 @@ private:
   bool _lastAlertSent;
 
   bool connectMqtt();
+  bool finishMqttConnack();
   void handleIncoming();
   void processCommandPayload(const String& payload);
   bool mqttPublish(const char* topic, const String& payload, bool retain);
