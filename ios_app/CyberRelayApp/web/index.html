@@ -559,6 +559,19 @@
             </div>
           </div>
 
+          <!-- Compact Header Action Pills: Verify ACK & Clock Sync (Req 4) -->
+          <button id="btnVerifyEspAck" class="header-mini-pill pill-ack-wait" type="button"
+            onclick="App.requestEspAckNow()" title="Verify ESP8266 Live Handshake ACK">
+            <span>🔒</span>
+            <span id="headerAckPillText">ACK</span>
+          </button>
+
+          <button id="btnHeaderSyncTime" class="header-mini-pill pill-sync-needed" type="button"
+            onclick="App.syncPhoneTimeToEsp(true)" title="Sync Phone Date & Time to ESP8266">
+            <span>🕒</span>
+            <span id="headerSyncPillText">Sync</span>
+          </button>
+
           <!-- Cloud Log Launcher Button -->
           <button id="btnOpenCloudLog" class="btn-quick-log" type="button" title="Firebase Logs"
             onclick="App.switchView('cloud')">
@@ -633,33 +646,9 @@
             </div>
           </div>
 
-          <!-- Strict ESP ACK Verification Gate Banner -->
-          <div id="espAckRequiredBanner" class="ack-gate-banner" style="display: flex;">
-            <div class="ack-gate-left">
-              <span class="ack-gate-icon">🔒</span>
-              <div>
-                <strong id="espAckBannerTitle">Waiting for ESP8266 Connection ACK</strong>
-                <p id="espAckBannerSub">Controls, timers &amp; settings remain locked until AP or Cloud receives a live
-                  ESP handshake ACK.</p>
-              </div>
-            </div>
-            <button type="button" id="btnVerifyEspAck" class="glass-button btn-secondary"
-              onclick="App.requestEspAckNow()">Verify ACK Now</button>
-          </div>
-
-          <!-- Date & Time Sync Wait Banner (Req 1, 2, 3) -->
-          <div id="timeSyncBanner" class="time-sync-banner" style="display: none;">
-            <div class="time-sync-left">
-              <span class="time-sync-icon">🕒</span>
-              <div>
-                <strong>ESP8266 Waiting for Phone Date &amp; Time Sync</strong>
-                <p id="timeSyncSubText">Tap to push your phone's real date &amp; time so the Sunday-to-Sunday schedule
-                  &amp; power-loss timer calculate accurately.</p>
-              </div>
-            </div>
-            <button type="button" class="glass-button btn-primary" onclick="App.syncPhoneTimeToEsp(true)">Sync Date
-              &amp; Time Now</button>
-          </div>
+          <!-- Compact status badges moved into Header Bar for clean mobile/desktop home screen -->
+          <div id="espAckRequiredBanner" style="display: none;" aria-hidden="true"></div>
+          <div id="timeSyncBanner" style="display: none;" aria-hidden="true"></div>
 
           <!-- Cooldown Disabled Touch 10s Siren Warning Banner (Req 1) -->
           <div id="sirenAlertBanner" class="siren-alert-banner" style="display: none;">
@@ -845,6 +834,9 @@
               <div id="weeklyQuotaSubtext" class="weekly-quota-sub">
                 7.00 hrs remaining this week (usable Sun–Sat). Continues past 7h in RED Over-Usage mode.
               </div>
+              <div id="dayAllocationStrip" class="day-alloc-strip">
+                📅 Daily Rule: Sunday 00:00 resets 7.0h tank • Mon–Sat uses remaining weekly bank + Admin Extra Bank
+              </div>
             </div>
 
             <!-- LIVE POWER TELEMETRY STRIP (Watts, Volts, Amps, Total ESP Wh, ESP Board Watts, 2 dBm TX, Req 4 & 9) -->
@@ -854,7 +846,7 @@
               <div class="qp-pill"><span>LOAD WATTS</span><strong id="qpWatts">0.0 W</strong></div>
               <div class="qp-pill"><span>ESP BOARD</span><strong id="qpEspWatts">0.34 W</strong></div>
               <div class="qp-pill"><span>ESP TOTAL</span><strong id="qpEspTotalWh">0.000 Wh</strong></div>
-              <div class="qp-pill"><span>WIFI AREA</span><strong id="qpTxDbm">Lvl 2 • 2 dBm</strong></div>
+              <div class="qp-pill"><span>WIFI AREA</span><strong id="qpTxDbm">Lvl 2 • 5.0 dBm</strong></div>
             </div>
 
             <!-- CUSTOM WI-FI AREA RANGE (1 = Micro Room .. 10 = Whole House) -->
@@ -2136,6 +2128,24 @@
                 autocomplete="off" spellcheck="false">
               <button type="submit" class="glass-button btn-accent" style="padding: 8px 18px;">SEND</button>
             </form>
+
+            <!-- Raw 115200-Baud UART Serial Debug Monitor (Local AP + Super Admin Only, Req 7) -->
+            <div id="apSerialDebugPanel" class="ap-serial-debug-panel">
+              <div class="ap-serial-head">
+                <div>
+                  <span class="eyebrow">HARDWARE UART DEBUG • LOCAL AP ADMIN ONLY</span>
+                  <h3 style="margin:2px 0 0; font-size:0.95rem;">🔌 115200 Baud Serial Monitor Output</h3>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <span class="info-badge" id="apSerialMetaBadge">115200 BAUD • AP WAIT</span>
+                  <button type="button" class="glass-button btn-secondary" style="font-size:0.72rem; padding:5px 10px;"
+                    onclick="App.fetchApSerial115200(true)">🔄 Refresh</button>
+                  <button type="button" class="glass-button btn-secondary" style="font-size:0.72rem; padding:5px 10px;"
+                    onclick="App.copyApSerial115200()">📋 Copy Serial</button>
+                </div>
+              </div>
+              <pre id="apSerial115200Output" class="ap-serial-pre">Connect as Super Admin via Local AP (192.168.4.1) to stream live 115200 baud hardware UART debug output...</pre>
+            </div>
           </div>
         </section>
 

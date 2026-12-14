@@ -36,7 +36,7 @@ struct SystemLogEntry {
   char msg[64];
 };
 
-#define MAX_SYSTEM_LOGS 20
+#define MAX_SYSTEM_LOGS 12
 
 class StateManager {
 public:
@@ -117,6 +117,8 @@ public:
   bool isWeeklyOverUsage() const { return _sundayChargedSec > getWeeklyQuotaSec(); }
   void setSilentMode(bool silent, const char* source = "APP");
   bool isSilentMode() const { return _buzzerSilentMode; }
+  uint32_t getTodayChargedSec() const;
+  void getDayAllocationSummary(char* outBuf, size_t maxLen) const;
   void recordAuthorActivity(const char* author, bool isTrigger = false);
   static float wifiRangeLevelToDbm(uint8_t level);
   void setWifiRangeLevel(uint8_t level, const char* source = "APP");
@@ -252,6 +254,8 @@ private:
   bool _sundayPendingExt;
   bool _phoneSyncedOnce;
   uint8_t _wifiRangeLevel;
+  unsigned long _pendingWifiTxApplyMs;
+  bool _pendingWifiTxApply;
   uint8_t _pendingUnsyncedCycles;
   char _pendingUnsyncedAuthor[20];
 
@@ -264,6 +268,7 @@ private:
   bool _ntpVerified;
   bool _buzzerSilentMode;
   bool _isPowerBankSession;
+  uint32_t _autoSchedDurationSec;
   char _timeSource[20];
   uint32_t _wdtFeedCount;
   uint32_t _wdtRecoveries;

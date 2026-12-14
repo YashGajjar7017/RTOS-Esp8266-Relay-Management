@@ -1,4 +1,5 @@
 #include "rtos_tasks.h"
+#include "serial_capture.h"
 
 RTOSTaskScheduler rtosScheduler;
 

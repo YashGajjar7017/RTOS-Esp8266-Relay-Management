@@ -5,6 +5,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <ArduinoJson.h>
+#include "serial_capture.h"
 
 CloudClient cloudClient;
 
@@ -43,6 +44,7 @@ static size_t encodeRemainingLength(uint8_t* buf, size_t len) {
 
 bool CloudClient::connectMqtt() {
   if (WiFi.status() != WL_CONNECTED) return false;
+  if (ESP.getFreeHeap() < 8000) return false;
   _tcp.stop();
 
   // Always prefer Primary broker (hivemq) to prevent split-brain with App; fall back only after 2 consecutive primary failures
@@ -135,11 +137,11 @@ bool CloudClient::connectMqtt() {
     stateManager.soundAckBuzzer();
   }
 
-  // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained)
+  // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained), then defer telemetry publish 250ms
   String onlineAck = String("{\"online\":true,\"connectionLost\":false,\"device\":\"") + DEVICE_NAME + "\"}";
   mqttPublish(lwtTopic.c_str(), onlineAck, true);
 
-  publishTelemetryNow();
+  _lastPublishMs = millis() - MQTT_SYNC_INTERVAL_MS + 250UL;
   return true;
 }
 
@@ -245,6 +247,10 @@ uint32_t CloudClient::getNextRouterRecoverySec() const {
 void CloudClient::probeVercelToken() {
   if (WiFi.status() != WL_CONNECTED) {
     _connectivityIssue = true;
+    return;
+  }
+  // Protect ESP8266 heap from HTTPClient allocations while SoftAP / MQTT bursts are active
+  if (ESP.getFreeHeap() < 10500) {
     return;
   }
   String tok = String("av_") + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);

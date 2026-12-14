@@ -4515,12 +4515,29 @@ select.custom-select {
   }
 
   .views-container {
-    padding: 12px 10px 28px !important;
+    padding: 10px 8px 28px !important;
   }
 
   .grid-card {
-    padding: 16px 12px !important;
-    gap: 14px !important;
+    padding: 14px 10px !important;
+    gap: 12px !important;
+    border-radius: 16px !important;
+  }
+
+  .quick-power-strip {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .hw-status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .weekly-quota-head {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
   }
 
   .card-header {
@@ -4528,10 +4545,22 @@ select.custom-select {
     gap: 8px;
   }
 
+  .action-buttons-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+  }
+
   .action-buttons-group .glass-button {
     width: 100%;
-    padding: 11px 12px;
+    min-height: 44px;
+    padding: 10px 12px;
     font-size: 0.85rem;
+  }
+
+  .countdown-radial-container {
+    transform: scale(0.95);
+    margin: -6px auto !important;
   }
 
   .modal-card {
@@ -5888,6 +5917,157 @@ body.theme-light .btn-silent-active {
 
 @media (max-width: 720px) {
   .liquid-dynamic-pill { display: none; }
+}
+
+/* Compact Header Bar ACK & Clock Sync Pills (replaces oversized home-screen banners) */
+.header-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.55);
+  color: #e2e8f0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.header-mini-pill.pill-ack-wait {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+.header-mini-pill.pill-ack-testing {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.header-mini-pill.pill-ack-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.header-mini-pill.pill-sync-needed {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 165, 233, 0.2);
+  color: #e0f2fe;
+}
+
+.header-mini-pill.pill-sync-ok {
+  border-color: rgba(16, 185, 129, 0.32);
+  background: rgba(16, 185, 129, 0.09);
+  color: #a7f3d0;
+}
+
+body.theme-light .header-mini-pill {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+}
+
+body.theme-light .header-mini-pill.pill-ack-ok {
+  background: rgba(16, 185, 129, 0.15) !important;
+  color: #065f46 !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+body.theme-light .header-mini-pill.pill-ack-wait {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #92400e !important;
+  border-color: rgba(217, 119, 6, 0.45) !important;
+}
+
+body.theme-light .header-mini-pill.pill-sync-needed {
+  background: rgba(14, 165, 233, 0.16) !important;
+  color: #0369a1 !important;
+  border-color: rgba(14, 165, 233, 0.45) !important;
+}
+
+/* Day-by-Day Charging Allocation Chip */
+.day-alloc-strip {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #bae6fd;
+  line-height: 1.4;
+}
+
+body.theme-light .day-alloc-strip {
+  background: #e0f2fe !important;
+  border-color: rgba(2, 132, 199, 0.3) !important;
+  color: #0c4a6e !important;
+}
+
+/* 115200-Baud UART Serial Monitor Panel (Local AP Admin Only) */
+.ap-serial-debug-panel {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(2, 6, 23, 0.78);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+}
+
+.ap-serial-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ap-serial-pre {
+  margin: 0;
+  padding: 12px;
+  max-height: 290px;
+  overflow: auto;
+  border-radius: 10px;
+  background: #020814;
+  border: 1px solid rgba(16, 185, 129, 0.26);
+  color: #6ee7b7;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.theme-light .ap-serial-debug-panel {
+  background: #f1f5f9 !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+body.theme-light .ap-serial-pre {
+  background: #0f172a !important;
+  color: #6ee7b7 !important;
+}
+
+@media (max-width: 520px) {
+  .top-bar-right {
+    flex-wrap: wrap !important;
+    justify-content: flex-end;
+    gap: 5px !important;
+  }
+  .btn-log-text {
+    display: none;
+  }
+  .header-mini-pill {
+    padding: 4px 7px;
+    font-size: 0.64rem;
+  }
 }
 
 

@@ -1,0 +1,2 @@
+1. change the name of the ap something cool not really on the vechile but something realted to rtos or server based
+2. also in the app add the option to change the wifi name & cred from driectly app

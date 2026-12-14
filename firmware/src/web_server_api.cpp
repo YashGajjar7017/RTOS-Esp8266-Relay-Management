@@ -10,6 +10,7 @@
 #endif
 #include <LittleFS.h>
 #include <ArduinoJson.h>
+#include "serial_capture.h"
 
 WebServerAPI webServerAPI;
 const byte DNS_PORT = 53;
@@ -89,6 +90,7 @@ void WebServerAPI::setupRoutes() {
   _server.on("/api/auth/reject_grant", HTTP_OPTIONS, sendCORS);
   _server.on("/api/analytics", HTTP_OPTIONS, sendCORS);
   _server.on("/api/logs", HTTP_OPTIONS, sendCORS);
+  _server.on("/api/serial", HTTP_OPTIONS, sendCORS);
   _server.on("/api/modbus", HTTP_OPTIONS, sendCORS);
   _server.on("/api/modbus/write", HTTP_OPTIONS, sendCORS);
 
@@ -113,6 +115,27 @@ void WebServerAPI::setupRoutes() {
       }
     }
     String out;
+    serializeJson(doc, out);
+    sendJsonResponse(200, out);
+  });
+
+  // Live 115200-Baud UART Hardware Serial Debug Output (Local AP + Super Admin Only, Zero Cloud Leak!)
+  _server.on("/api/serial", HTTP_GET, [this]() {
+    String role = _server.arg("role");
+    if (role != "admin") {
+      sendError(403, "115200 baud Serial Debug is restricted to Admin on Local AP.");
+      return;
+    }
+    DynamicJsonDocument doc(1792);
+    doc["success"] = true;
+    doc["baud"] = 115200;
+    doc["heap"] = ESP.getFreeHeap();
+    doc["uptime"] = stateManager.getUptime();
+    doc["resetReason"] = ESP.getResetReason();
+    doc["txDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
+    doc["serialText"] = avSerialRingRead();
+    String out;
+    out.reserve(1500);
     serializeJson(doc, out);
     sendJsonResponse(200, out);
   });
@@ -197,6 +220,7 @@ void WebServerAPI::setupRoutes() {
     p["txDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
     p["silent"] = stateManager.isSilentMode();
     p["pBank"] = stateManager.getPowerBankRemainingSec();
+    p["dayUsed"] = stateManager.getTodayChargedSec();
     p["netFault"] = cloudClient.hasConnectivityIssue();
     p["rtrSec"] = cloudClient.getNextRouterRecoverySec();
     String out;

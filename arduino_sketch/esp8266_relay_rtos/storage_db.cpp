@@ -2,6 +2,7 @@
 #include <LittleFS.h>
 #include <EEPROM.h>
 #include <ArduinoJson.h>
+#include "serial_capture.h"
 
 static uint32_t computeNvChecksum(const ProtectedNvBackup& b) {
   const uint8_t* p = (const uint8_t*)&b;
@@ -777,7 +778,7 @@ bool StorageDB::loadCalendar() {
   }
   File f = LittleFS.open("/calendar.json", "r");
   if (!f) return false;
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(1664);
   DeserializationError err = deserializeJson(doc, f);
   f.close();
   if (err) return false;
@@ -802,7 +803,7 @@ bool StorageDB::loadCalendar() {
 
 bool StorageDB::saveCalendar() {
   if (!_fsMounted) return false;
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(1664);
   JsonArray arr = doc.createNestedArray("days");
   for (int i = 0; i < _calendarCount; i++) {
     JsonObject obj = arr.createNestedObject();
@@ -868,7 +869,7 @@ void StorageDB::recordDailyAccess(const char* dateYmd, const char* author, bool 
 }
 
 String StorageDB::getCalendarJson() {
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(1664);
   JsonArray arr = doc.createNestedArray("days");
   for (int i = 0; i < _calendarCount; i++) {
     JsonObject obj = arr.createNestedObject();

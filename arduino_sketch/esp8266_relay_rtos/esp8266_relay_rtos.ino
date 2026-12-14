@@ -9,6 +9,7 @@
 #include "cloud_client.h"
 #include "modbus_server.h"
 #include "rtos_tasks.h"
+#include "serial_capture.h"
 
 // Task 1: High frequency capacitive touch sensor polling & debouncing (15 ms)
 void taskTouchSensor() {

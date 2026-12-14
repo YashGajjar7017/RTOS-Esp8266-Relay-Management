@@ -8,6 +8,7 @@
 #include <WiFiClientSecure.h>
 #endif
 #include <ArduinoJson.h>
+#include "serial_capture.h"
 
 FirebaseClient firebaseClient;
 

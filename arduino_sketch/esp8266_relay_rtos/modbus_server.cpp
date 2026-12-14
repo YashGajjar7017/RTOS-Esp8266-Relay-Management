@@ -4,6 +4,7 @@
 #include "storage_db.h"
 #include "cloud_client.h"
 #include <ArduinoJson.h>
+#include "serial_capture.h"
 
 ModbusTCPServer modbusServer;
 

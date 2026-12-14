@@ -5,6 +5,37 @@
 #include <LittleFS.h>
 #include <time.h>
 
+static const size_t AV_SERIAL_RING_SIZE = 1280;
+static char s_serialRing[AV_SERIAL_RING_SIZE];
+static size_t s_serialHead = 0;
+static bool s_serialWrapped = false;
+
+void avSerialRingPush(uint8_t c) {
+  if (c == '\r') return;
+  if (c < 32 && c != '\n' && c != '\t') return;
+  s_serialRing[s_serialHead] = (char)c;
+  s_serialHead = (s_serialHead + 1) % AV_SERIAL_RING_SIZE;
+  if (s_serialHead == 0) s_serialWrapped = true;
+}
+
+String avSerialRingRead() {
+  String out;
+  size_t len = s_serialWrapped ? AV_SERIAL_RING_SIZE : s_serialHead;
+  out.reserve(len + 4);
+  if (s_serialWrapped) {
+    for (size_t i = s_serialHead; i < AV_SERIAL_RING_SIZE; i++) {
+      out += s_serialRing[i];
+    }
+  }
+  for (size_t i = 0; i < s_serialHead; i++) {
+    out += s_serialRing[i];
+  }
+  return out;
+}
+
+#include "serial_capture.h"
+AvSerialTee avSerial;
+
 static const char* WEEKDAY_NAMES[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 static const char* MONTH_NAMES[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
@@ -54,6 +85,8 @@ StateManager::StateManager() :
   _sundayPendingExt(false),
   _phoneSyncedOnce(false),
   _wifiRangeLevel(WIFI_RANGE_DEFAULT_LEVEL),
+  _pendingWifiTxApplyMs(0),
+  _pendingWifiTxApply(false),
   _pendingUnsyncedCycles(0),
   _logCount(0),
   _ackVerified(false),
@@ -62,6 +95,7 @@ StateManager::StateManager() :
   _ntpVerified(false),
   _buzzerSilentMode(false),
   _isPowerBankSession(false),
+  _autoSchedDurationSec(0),
   _wdtFeedCount(0),
   _wdtRecoveries(0),
   _minFreeHeap(81920),
@@ -255,7 +289,11 @@ void StateManager::updateSiren() {
     return;
   }
 
-  // Flush deferred LittleFS flash writes outside HTTP handlers so SoftAP stays fast
+  // Flush deferred LittleFS flash writes & TX power changes outside HTTP handlers so SoftAP stays fast
+  if (_pendingWifiTxApply && (long)(currentMillis - _pendingWifiTxApplyMs) >= 0) {
+    _pendingWifiTxApply = false;
+    applyWifiTxPower();
+  }
   if (_persistPending && (long)(currentMillis - _persistDueMs) >= 0) {
     _persistPending = false;
     _lastPersistMillis = currentMillis;
@@ -630,11 +668,10 @@ void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8
     _autoSchedMin = (uint8_t)tmS.tm_min;
     _autoSchedStopHour = (uint8_t)tmE.tm_hour;
     _autoSchedStopMin = (uint8_t)tmE.tm_min;
-    float newHours = (float)(_autoSchedEndEpoch - _autoSchedStartEpoch) / 3600.0f;
-    if (newHours < MIN_ON_HOURS) newHours = MIN_ON_HOURS;
-    if (newHours > MAX_ON_HOURS) newHours = MAX_ON_HOURS;
-    _relays[0].onHours = newHours;
-    _relays[0].totalOnSec = (uint32_t)(_autoSchedEndEpoch - _autoSchedStartEpoch);
+    _autoSchedDurationSec = (uint32_t)(_autoSchedEndEpoch - _autoSchedStartEpoch);
+    if (_autoSchedDurationSec < (uint32_t)(MIN_ON_HOURS * 3600.0f)) {
+      _autoSchedDurationSec = (uint32_t)(MIN_ON_HOURS * 3600.0f);
+    }
   } else if (stopHour < 24 && stopMin < 60) {
     _autoSchedStopHour = stopHour;
     _autoSchedStopMin = stopMin;
@@ -642,14 +679,14 @@ void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8
     int endMins = (int)_autoSchedStopHour * 60 + (int)_autoSchedStopMin;
     int diffMins = endMins - startMins;
     if (diffMins <= 0) diffMins += 1440; // Wraps midnight cleanly
-    float newHours = (float)diffMins / 60.0f;
-    if (newHours < MIN_ON_HOURS) newHours = MIN_ON_HOURS;
-    if (newHours > MAX_ON_HOURS) newHours = MAX_ON_HOURS;
-    _relays[0].onHours = newHours;
-    _relays[0].totalOnSec = (uint32_t)(newHours * 3600.0f);
+    _autoSchedDurationSec = (uint32_t)diffMins * 60UL;
+    if (_autoSchedDurationSec < (uint32_t)(MIN_ON_HOURS * 3600.0f)) {
+      _autoSchedDurationSec = (uint32_t)(MIN_ON_HOURS * 3600.0f);
+    }
   }
   _telemetryDirty = true;
   if (_autoSchedEnabled) {
+    float schedHrs = (_autoSchedDurationSec > 0) ? ((float)_autoSchedDurationSec / 3600.0f) : _relays[0].onHours;
     if (_autoSchedStartEpoch > 0 && _autoSchedEndEpoch > _autoSchedStartEpoch) {
       char bS[20], bE[20];
       formatLocalDateTime(_autoSchedStartEpoch, _tzOffsetSec, bS, sizeof(bS));
@@ -658,7 +695,7 @@ void StateManager::setAutoSchedule(bool enabled, int8_t day, uint8_t hour, uint8
     } else {
       const char* dayLbl = (_autoSchedDay >= 0 && _autoSchedDay < 7) ? WEEKDAY_NAMES[_autoSchedDay] : "Daily";
       snprintf(_scheduleNote, sizeof(_scheduleNote), "Scheduled: %s %02u:%02u -> %02u:%02u (%.1fh)",
-        dayLbl, _autoSchedHour, _autoSchedMin, _autoSchedStopHour, _autoSchedStopMin, _relays[0].onHours);
+        dayLbl, _autoSchedHour, _autoSchedMin, _autoSchedStopHour, _autoSchedStopMin, schedHrs);
     }
     addSystemLog("SCHED_SET", _scheduleNote);
   } else {
@@ -704,8 +741,9 @@ void StateManager::recordAuthorActivity(const char* author, bool isTrigger) {
 }
 
 float StateManager::wifiRangeLevelToDbm(uint8_t level) {
+  // Stable calibrated TX power levels (3.5 dBm min avoids RF packet collapse / STA stall & Exception 29)
   static const float kDbmTable[11] = {
-    1.0f, 1.0f, 2.0f, 4.0f, 6.5f, 9.0f, 11.5f, 14.0f, 16.5f, 18.5f, 20.5f
+    3.5f, 3.5f, 5.0f, 7.0f, 9.0f, 11.5f, 14.0f, 16.0f, 18.0f, 19.5f, 20.5f
   };
   if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
   if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
@@ -713,14 +751,18 @@ float StateManager::wifiRangeLevelToDbm(uint8_t level) {
 }
 
 void StateManager::applyWifiTxPower() const {
-  WiFi.setOutputPower(getWifiTxPowerDbm());
+  if (WiFi.getMode() != WIFI_OFF) {
+    WiFi.setOutputPower(getWifiTxPowerDbm());
+  }
 }
 
 void StateManager::setWifiRangeLevel(uint8_t level, const char* source) {
   if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
   if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
   _wifiRangeLevel = level;
-  applyWifiTxPower();
+  // Defer RF TX power change by 90ms so HTTP POST response finishes reaching the phone without packet loss
+  _pendingWifiTxApply = true;
+  _pendingWifiTxApplyMs = millis() + 90UL;
   _telemetryDirty = true;
 
   SystemSettings s;
@@ -828,15 +870,15 @@ void StateManager::updateWatchdog() {
     _lowHeapSinceMs = 0;
   }
 
-  // Network STA Watchdog: auto-recover if Wi-Fi STA stalls >45s when configured
+  // Network STA Watchdog: auto-recover if Wi-Fi STA stalls >120s AND no SoftAP phone is actively browsing
   #if ENABLE_INTERNET_WIFI
   if (strlen(WIFI_STA_SSID) > 0 && strcmp(WIFI_STA_SSID, "Home_WiFi_Name") != 0) {
     if (WiFi.status() == WL_CONNECTED) {
       _wifiDownSinceMs = 0;
-    } else {
+    } else if (WiFi.softAPgetStationNum() == 0 && ESP.getFreeHeap() > 9500) {
       if (_wifiDownSinceMs == 0) {
         _wifiDownSinceMs = nowMs;
-      } else if (nowMs - _wifiDownSinceMs > 45000UL) {
+      } else if (nowMs - _wifiDownSinceMs > 120000UL) {
         _wifiDownSinceMs = nowMs;
         _wdtRecoveries++;
         addSystemLog("WDT_WIFI", "Wi-Fi STA stall detected -> Watchdog triggering reconnect");
@@ -1123,8 +1165,8 @@ bool StateManager::clearExtraTime(const char* adminBy, bool stopActiveRelay) {
 
 bool StateManager::shouldReturnIdleOnManualStop(int index) const {
   (void)index;
-  // Transition to Blue Cooldown Countdown after charging/stopping when Sunday Schedule & Cooldown are active (Req 5 & 6).
-  return !(ENABLE_LOCKDOWN_COOLDOWN && _sundayScheduleEnabled);
+  // Always transition to Blue Cooldown Timer immediately when any charging timer finishes or stops (Req 3).
+  return !ENABLE_LOCKDOWN_COOLDOWN;
 }
 
 bool StateManager::triggerVirtualTouch(const char* source) {
@@ -1497,14 +1539,17 @@ void StateManager::tickOneSecond() {
         }
       }
       if (_relays[i].onRemainingSec == 0) {
-        SystemMode endMode = shouldReturnIdleOnManualStop(i) ? MODE_IDLE : MODE_LOCKOUT;
+        SystemMode endMode = ENABLE_LOCKDOWN_COOLDOWN ? MODE_LOCKOUT : MODE_IDLE;
         Serial.printf("[TIMER] Relay %d (%s) active duty expired! Moving to %s.\n", 
           _relays[i].id, _relays[i].name, (endMode == MODE_LOCKOUT) ? "BLUE COOLDOWN" : "IDLE");
         storageDB.saveCalendar();
-        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished -> Blue Cooldown"
-                                                   : (endMode == MODE_LOCKOUT ? "Charge cycle finished -> Blue Cooldown Started" : "Charge cycle finished -> Ready"));
+        addSystemLog("TIMER", _isExtraTimeSession ? "Extra Time Bank finished -> Blue Cooldown Started"
+                                                   : (endMode == MODE_LOCKOUT ? "Timer finished -> Blue Cooldown Started" : "Charge cycle finished -> Ready"));
         transitionRelayTo(i, endMode);
-        if (cloudClient.isConnected()) {
+        _persistPending = false;
+        _lastPersistMillis = millis();
+        persistAllRelays();
+        if (cloudClient.isConnected() && ESP.getFreeHeap() > 9000) {
           cloudClient.publishTelemetryNow();
         }
       }
@@ -1622,11 +1667,18 @@ bool StateManager::triggerRelay(uint8_t relayId, const char* source, const char*
 bool StateManager::cancelRelay(uint8_t relayId, const char* source) {
   for (int i = 0; i < _relayCount; i++) {
     if (_relays[i].id == relayId && _relays[i].enabled) {
+      if (_relays[i].mode == MODE_LOCKOUT && !_relays[i].relayActive) {
+        // Already in Blue Cooldown — do not overwrite remaining cooldown or Power Bank
+        return true;
+      }
       bool toIdle = shouldReturnIdleOnManualStop(i);
       Serial.printf("[CMD] Relay %d cutoff initiated by %s -> Moving to %s\n",
         relayId, source, toIdle ? "IDLE (Ready to Restart)" : "BLUE COOLDOWN");
       addSystemLog("CMD", (String("Relay ") + relayId + " stopped by " + source + (toIdle ? " -> Ready (IDLE)" : " -> Blue Cooldown Started")).c_str());
       transitionRelayTo(i, toIdle ? MODE_IDLE : MODE_LOCKOUT);
+      _persistPending = false;
+      _lastPersistMillis = millis();
+      persistAllRelays();
       return true;
     }
   }
@@ -1880,11 +1932,13 @@ void StateManager::persistAllRelays() {
     f.close();
   }
 
-  // Backward compatibility with legacy storage files
+  // Backward compatibility with legacy storage files (preserve Wi-Fi Range & Silent Mode!)
   SystemSettings s;
   s.onHours = _relays[0].onHours;
   s.lockoutDays = _relays[0].lockoutDays;
   s.otaPort500Enabled = _otaPort500Enabled;
+  s.wifiRangeLevel = _wifiRangeLevel;
+  s.buzzerSilentMode = _buzzerSilentMode;
   storageDB.saveSettings(s);
 
   PersistentState st;
@@ -2025,8 +2079,37 @@ StateManager::LivePowerSnapshot StateManager::getLivePowerSnapshot() const {
   return snap;
 }
 
+uint32_t StateManager::getTodayChargedSec() const {
+  if (!_timeSynced || _currentEpoch < 1700000000UL) return 0;
+  char ymd[12];
+  formatLocalYmd(_currentEpoch, _tzOffsetSec, ymd, sizeof(ymd));
+  if (ymd[0] != '2') return 0;
+  int cnt = storageDB.getCalendarCount();
+  for (int i = 0; i < cnt; i++) {
+    const DailyCalendarEntry* ce = storageDB.getCalendarEntry(i);
+    if (ce && strcmp(ce->dateStr, ymd) == 0) {
+      return ce->runSeconds;
+    }
+  }
+  return 0;
+}
+
+void StateManager::getDayAllocationSummary(char* outBuf, size_t maxLen) const {
+  if (!outBuf || maxLen == 0) return;
+  uint32_t todaySec = getTodayChargedSec();
+  uint32_t bankSec = getPowerBankRemainingSec();
+  if (!_timeSynced || _currentEpoch < 1700000000UL) {
+    snprintf(outBuf, maxLen, "7.0h/wk Flex (%.1fh Bank Ready • Sync clock for Day)", bankSec / 3600.0f);
+    return;
+  }
+  String dayStr = getDayOfWeekName();
+  snprintf(outBuf, maxLen, "%s: %uh %um used | Bank Left: %uh %um (Sun 00:00 resets 7.0h)",
+    dayStr.c_str(), todaySec / 3600UL, (todaySec % 3600UL) / 60UL,
+    bankSec / 3600UL, (bankSec % 3600UL) / 60UL);
+}
+
 String StateManager::getStatusJson(const char* currentUsername, const char* userRole, bool includeLogs) {
-  DynamicJsonDocument doc(4096);
+  DynamicJsonDocument doc(3072);
 
   // Primary Channel 1 telemetry for legacy UI & cloud compatibility
   doc["mode"] = getRelayModeString(1);
@@ -2134,6 +2217,10 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   doc["silentMode"] = _buzzerSilentMode;
   doc["powerBankRemainingSec"] = getPowerBankRemainingSec();
   doc["sundayRemainingSec"] = getPendingSundaySec();
+  doc["todayChargedSec"] = getTodayChargedSec();
+  char dayAllocBuf[88];
+  getDayAllocationSummary(dayAllocBuf, sizeof(dayAllocBuf));
+  doc["dayAllocation"] = dayAllocBuf;
   doc["connectivityFault"] = cloudClient.hasConnectivityIssue();
   doc["vercelRetries"] = cloudClient.getVercelFailCount();
   doc["routerRetryInSec"] = cloudClient.getNextRouterRecoverySec();
@@ -2315,7 +2402,7 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   }
 
   String output;
-  output.reserve(2800);
+  output.reserve(2100);
   serializeJson(doc, output);
   return output;
 }

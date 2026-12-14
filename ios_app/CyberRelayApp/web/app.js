@@ -176,13 +176,15 @@ const App = (() => {
       silentMode: false,
       powerBankRemainingSec: 7 * 3600,
       sundayRemainingSec: 0,
+      todayChargedSec: 0,
+      dayAllocation: 'Sun 00:00 resets 7.0h • Mon–Sat uses remaining bank + Extra Bank',
       sundayPendingExt: false,
       pendingSundaySec: 0,
       connectivityFault: false,
       vercelRetries: 0,
       routerRetryInSec: 0,
       wifiRangeLevel: 2,
-      wifiTxPowerDbm: 2.0
+      wifiTxPowerDbm: 5.0
     },
     weeklyQuota: {
       usedSec: 0,
@@ -359,6 +361,17 @@ const App = (() => {
     } catch (e) {}
   }
 
+  function getNextSundayCountdownSec() {
+    const baseSec = state.system.timeSynced && state.system.currentEpoch > 1700000000
+      ? state.system.currentEpoch : Math.floor(Date.now() / 1000);
+    const d = new Date(baseSec * 1000);
+    const wday = d.getDay();
+    let daysToSun = (7 - wday) % 7;
+    if (daysToSun === 0) daysToSun = 7;
+    const secToday = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+    return Math.max(60, daysToSun * 86400 - secToday);
+  }
+
   // Exact 1-second wall-clock ticker so timers & clocks never freeze even after background sleep
   function startLocalUptime() {
     if (state._localTickerId) clearInterval(state._localTickerId);
@@ -390,6 +403,15 @@ const App = (() => {
       if (state.system.mode === 'RELAY_ON' && state.system.onRemainingSec > 0) {
         state.system.onRemainingSec = Math.max(0, state.system.onRemainingSec - elapsedSec);
         changed = true;
+        if (state.system.onRemainingSec === 0) {
+          // Immediately transition from finished Green charging bar into Blue Cooldown Timer (Req 3)
+          state.system.mode = 'LOCKOUT';
+          state.system.relayActive = false;
+          state.system.lockoutActive = true;
+          state.system.lockoutRemainingSec = getNextSundayCountdownSec();
+          state.system.totalLockoutSec = 7 * 86400;
+          if (!state.simulated) setTimeout(() => fetchStatus(), 350);
+        }
       } else if (state.system.mode === 'LOCKOUT' && state.system.lockoutRemainingSec > 0) {
         state.system.lockoutRemainingSec = Math.max(0, state.system.lockoutRemainingSec - elapsedSec);
         changed = true;
@@ -401,9 +423,16 @@ const App = (() => {
 
       // Keep Relay 0 / system counters aligned
       const r0 = getSelectedRelay();
-      if (r0 && r0.id === 1 && r0.mode === state.system.mode) {
-        if (state.system.mode === 'RELAY_ON') r0.onRemainingSec = state.system.onRemainingSec;
-        if (state.system.mode === 'LOCKOUT') r0.lockoutRemainingSec = state.system.lockoutRemainingSec;
+      if (r0 && r0.id === 1) {
+        if (state.system.mode === 'RELAY_ON') {
+          r0.mode = 'RELAY_ON';
+          r0.onRemainingSec = state.system.onRemainingSec;
+        } else if (state.system.mode === 'LOCKOUT') {
+          r0.mode = 'LOCKOUT';
+          r0.relayActive = false;
+          r0.onRemainingSec = 0;
+          r0.lockoutRemainingSec = state.system.lockoutRemainingSec;
+        }
       }
 
       // If running on Extra Time Bank while relay is active, keep the bank display in sync smoothly
@@ -907,6 +936,7 @@ const App = (() => {
       renderCloudLogs();
     } else if (viewKey === 'console') {
       renderLiveConsole();
+      fetchApSerial115200(true);
     } else if (viewKey === 'settings') {
       renderSettingsRelayCards();
     } else if (viewKey === 'acknowledge') {
@@ -1662,7 +1692,7 @@ const App = (() => {
     vibrate(150);
     toast(`Waiting for ESP8266 ACK handshake (${state.connectionMode === 'cloud' ? 'Cloud' : 'Local AP'}) before ${actionName || 'performing actions'}.`, 'warning');
     const banner = document.getElementById('espAckRequiredBanner');
-    if (banner) banner.style.display = 'flex';
+    if (banner) banner.style.display = 'none';
     requestEspAckNow(true);
     return false;
   }
@@ -2012,6 +2042,7 @@ const App = (() => {
         if (p.sunExt !== undefined) state.system.sundayPendingExt = (p.sunExt === true);
         if (p.sunRem !== undefined) state.system.pendingSundaySec = parseInt(p.sunRem, 10) || 0;
         if (p.pBank !== undefined) state.system.powerBankRemainingSec = parseInt(p.pBank, 10) || 0;
+        if (p.dayUsed !== undefined) state.system.todayChargedSec = parseInt(p.dayUsed, 10) || 0;
         if (p.silent !== undefined) state.system.silentMode = (p.silent === true);
         if (p.netFault !== undefined) state.system.connectivityFault = (p.netFault === true);
         if (p.rtrSec !== undefined) state.system.routerRetryInSec = parseInt(p.rtrSec, 10) || 0;
@@ -3377,6 +3408,12 @@ const App = (() => {
     if (data.powerBankRemainingSec !== undefined) {
       state.system.powerBankRemainingSec = parseInt(data.powerBankRemainingSec || 0, 10) || 0;
     }
+    if (data.todayChargedSec !== undefined) {
+      state.system.todayChargedSec = parseInt(data.todayChargedSec || 0, 10) || 0;
+    }
+    if (data.dayAllocation) {
+      state.system.dayAllocation = String(data.dayAllocation);
+    }
     if (data.silentMode !== undefined) {
       state.system.silentMode = (data.silentMode === true);
     }
@@ -4174,13 +4211,22 @@ const App = (() => {
           state._forceNextSnap = true;
           if (action === 'cancel') {
             const targetR = getSelectedRelay();
+            const blueSec = getNextSundayCountdownSec();
             state.system.relayActive = false;
             state.system.onRemainingSec = 0;
-            if (state.system.mode === 'RELAY_ON') state.system.mode = 'IDLE';
+            if (state.system.mode === 'RELAY_ON') {
+              state.system.mode = 'LOCKOUT';
+              state.system.lockoutActive = true;
+              state.system.lockoutRemainingSec = blueSec;
+              state.system.totalLockoutSec = 7 * 86400;
+            }
             if (targetR) {
               targetR.relayActive = false;
               targetR.onRemainingSec = 0;
-              if (targetR.mode === 'RELAY_ON') targetR.mode = 'IDLE';
+              if (targetR.mode === 'RELAY_ON') {
+                targetR.mode = 'LOCKOUT';
+                targetR.lockoutRemainingSec = blueSec;
+              }
             }
             updateUI();
           }
@@ -4733,15 +4779,15 @@ const App = (() => {
   // TIMER CONFIG / SETTINGS
   // ---------------------------------------------------------------------------
   const WIFI_RANGE_TABLE = {
-    1: { dbm: 1.0, label: 'Micro (~1-2m)' },
-    2: { dbm: 2.0, label: 'Small Room' },
-    3: { dbm: 4.0, label: 'Studio' },
-    4: { dbm: 6.5, label: 'Room + Hall' },
-    5: { dbm: 9.0, label: 'Apartment' },
-    6: { dbm: 11.5, label: '2-Room Home' },
-    7: { dbm: 14.0, label: 'Full Floor' },
-    8: { dbm: 16.5, label: 'Wide Floor' },
-    9: { dbm: 18.5, label: 'Multi-Floor' },
+    1: { dbm: 3.5, label: 'Micro (~2m)' },
+    2: { dbm: 5.0, label: 'Small Room' },
+    3: { dbm: 7.0, label: 'Studio' },
+    4: { dbm: 9.0, label: 'Room + Hall' },
+    5: { dbm: 11.5, label: 'Apartment' },
+    6: { dbm: 14.0, label: '2-Room Home' },
+    7: { dbm: 16.0, label: 'Full Floor' },
+    8: { dbm: 18.0, label: 'Wide Floor' },
+    9: { dbm: 19.5, label: 'Multi-Floor' },
     10: { dbm: 20.5, label: 'Max Range' }
   };
 
@@ -6486,7 +6532,13 @@ const App = (() => {
     updateRelayChannelHeader();
     if (state.activeView === 'acknowledge') renderAcknowledgeView();
     else if (state.connectionMode === 'cloud') renderSystemLogs();
-    if (state.activeView === 'console') renderLiveConsole();
+    if (state.activeView === 'console') {
+      renderLiveConsole();
+      if (!state._lastSerialFetchMs || (Date.now() - state._lastSerialFetchMs) >= 2000) {
+        state._lastSerialFetchMs = Date.now();
+        fetchApSerial115200(false);
+      }
+    }
     updateConsoleBadges();
   }
 
@@ -6857,6 +6909,17 @@ const App = (() => {
       const bankH = getEffectivePowerBankSec() / 3600.0;
       pbBadge.textContent = `🔋 Bank: ${bankH.toFixed(2)}h`;
     }
+    const dayStrip = document.getElementById('dayAllocationStrip');
+    if (dayStrip) {
+      const dayName = state.system.dayOfWeek && state.system.dayOfWeek !== 'Waiting Sync'
+        ? state.system.dayOfWeek : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date().getDay()];
+      const usedTodaySec = state.system.todayChargedSec || 0;
+      const bankSec = getEffectivePowerBankSec();
+      const extraSec = state.extraBank?.remainingSec || 0;
+      dayStrip.textContent = state.system.dayAllocation && state.system.timeSynced
+        ? `📅 ${state.system.dayAllocation}`
+        : `📅 ${dayName}: ${formatDuration(usedTodaySec)} today • Weekly Bank: ${formatDuration(bankSec)} left${extraSec > 0 ? ` (+${formatDuration(extraSec)} Extra)` : ''} • Sun 00:00 resets 7.0h`;
+    }
   }
 
   function updateConsoleBadges() {
@@ -6990,33 +7053,71 @@ const App = (() => {
     updateDynamicLiquidIsland();
   }
 
+  async function fetchApSerial115200(manual = false) {
+    const outEl = document.getElementById('apSerial115200Output');
+    const badgeEl = document.getElementById('apSerialMetaBadge');
+    if (!outEl) return;
+    const isAdmin = state.currentUser && state.currentUser.role === 'admin';
+    if (!isAdmin) {
+      if (badgeEl) badgeEl.textContent = '🔒 ADMIN ONLY';
+      outEl.textContent = '115200 baud Serial Debug Monitor is restricted to Super Admin (Yash_Gajjar) when connected via Local AP.';
+      return;
+    }
+    if (state.connectionMode !== 'local' || !state.espHost) {
+      if (badgeEl) badgeEl.textContent = '📡 AP LOCAL ONLY';
+      outEl.textContent = 'Switch to Local AP (192.168.4.1) to stream live 115200 baud hardware UART debug output from ESP8266.';
+      return;
+    }
+    try {
+      const host = state.espHost.replace(/\/+$/, '');
+      const res = await fetch(`${host}/api/serial?role=admin`, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+      const data = await safeParseJsonWithRaw(res);
+      if (res.ok && data && data.success) {
+        if (badgeEl) {
+          badgeEl.textContent = `115200 BAUD • HEAP ${data.heap || '--'}B • UP ${data.uptime || 0}s`;
+        }
+        outEl.textContent = (data.serialText && data.serialText.trim())
+          ? data.serialText
+          : '[115200] Serial stream connected — awaiting next UART debug line...';
+        outEl.scrollTop = outEl.scrollHeight;
+        if (manual) toast('115200 baud Serial debug refreshed!', 'success');
+      } else if (manual) {
+        toast((data && (data.error || data.message)) || 'Unable to read 115200 baud serial', 'warning');
+      }
+    } catch (e) {
+      if (manual) toast('Local AP /api/serial unreachable: ' + e.message, 'error');
+    }
+  }
+
+  function copyApSerial115200() {
+    const outEl = document.getElementById('apSerial115200Output');
+    if (!outEl || !outEl.textContent) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(outEl.textContent).then(() => toast('115200 baud serial log copied!', 'success')).catch(() => {});
+    }
+  }
+
   function updateOperationalState() {
     const ackOk = isEspAckReady();
     const testing = !ackOk && !!state.ackTesting;
     const ackBanner = document.getElementById('espAckRequiredBanner');
-    const ackTitle = document.getElementById('espAckBannerTitle');
-    const ackSub = document.getElementById('espAckBannerSub');
-    if (ackBanner) {
-      ackBanner.style.display = ackOk ? 'none' : 'flex';
-      if (ackBanner.classList) ackBanner.classList.toggle('is-testing', testing);
-      if (ackTitle) {
-        if (testing) {
-          ackTitle.textContent = state.connectionMode === 'cloud'
-            ? 'Auto-Testing Cloud ESP8266 ACK...'
-            : 'Auto-Testing Local AP ESP8266 ACK...';
-        } else {
-          ackTitle.textContent = state.connectionMode === 'cloud'
-            ? 'Waiting for Cloud ESP8266 Connection ACK'
-            : 'Waiting for Local AP ESP8266 Connection ACK';
-        }
-      }
-      if (ackSub) {
-        ackSub.textContent = testing
-          ? 'Verifying live ACK handshake with ESP8266 (Yellow = Testing, Green = Connected)...'
-          : (state.connectionMode === 'cloud'
-              ? 'MQTT broker connected or polling — waiting for live ESP8266 ACK before unlocking controls & settings.'
-              : `Connect to Xenithra_Tech_Wifi (${state.espHost || 'http://192.168.4.1'}) and wait for live ESP8266 ACK to unlock controls.`);
-      }
+    if (ackBanner) ackBanner.style.display = 'none';
+
+    const ackPill = document.getElementById('btnVerifyEspAck');
+    const ackTxt = document.getElementById('headerAckPillText');
+    if (ackPill) {
+      ackPill.className = 'header-mini-pill ' + (ackOk ? 'pill-ack-ok' : (testing ? 'pill-ack-testing' : 'pill-ack-wait'));
+      const iconSpan = ackPill.querySelector('span:first-child');
+      if (iconSpan) iconSpan.textContent = ackOk ? '✓' : (testing ? '⏳' : '🔒');
+      if (ackTxt) ackTxt.textContent = ackOk ? 'ACK' : (testing ? 'Testing' : 'Verify ACK');
+    }
+
+    const syncPill = document.getElementById('btnHeaderSyncTime');
+    const syncTxt = document.getElementById('headerSyncPillText');
+    if (syncPill) {
+      const synced = !!state.system.timeSynced;
+      syncPill.className = 'header-mini-pill ' + (synced ? 'pill-sync-ok' : 'pill-sync-needed');
+      if (syncTxt) syncTxt.textContent = synced ? 'Synced' : 'Sync Time';
     }
 
     const badge = document.getElementById('sysStateBadge') || document.getElementById('modeBadge');
@@ -7047,7 +7148,7 @@ const App = (() => {
     // Time Sync Wait Banner (Req 1)
     const timeBanner = document.getElementById('timeSyncBanner');
     if (timeBanner) {
-      timeBanner.style.display = (ackOk && !state.system.timeSynced) ? 'flex' : 'none';
+      timeBanner.style.display = 'none';
     }
 
     // Live Clock & Sunday-to-Sunday Schedule Bar (Req 1, 2, 3)
@@ -8099,6 +8200,8 @@ const App = (() => {
     toggleConsoleStreaming,
     clearConsoleLogs,
     copyConsoleLogs,
+    fetchApSerial115200,
+    copyApSerial115200,
     sendQuickCommand,
     handleConsoleInputSubmit,
     executeConsoleCommand
