@@ -143,6 +143,7 @@ public:
   void clearPendingAlert() { _hasPendingAlert = false; }
   const char* getPendingAlertMsg() const { return _alertMsg; }
   bool hasTelemetryDirty() const { return _telemetryDirty; }
+  void setTelemetryDirty() { _telemetryDirty = true; }
   void clearTelemetryDirty() { _telemetryDirty = false; }
 
   // System & Wireless Log

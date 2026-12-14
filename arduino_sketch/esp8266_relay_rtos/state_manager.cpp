@@ -741,9 +741,9 @@ void StateManager::recordAuthorActivity(const char* author, bool isTrigger) {
 }
 
 float StateManager::wifiRangeLevelToDbm(uint8_t level) {
-  // Stable calibrated TX power levels (3.5 dBm min avoids RF packet collapse / STA stall & Exception 29)
+  // RF power scale (7.5 - 20.5 dBm) shrinks SoftAP broadcast radius without dropping the router STA modem channel
   static const float kDbmTable[11] = {
-    3.5f, 3.5f, 5.0f, 7.0f, 9.0f, 11.5f, 14.0f, 16.0f, 18.0f, 19.5f, 20.5f
+    7.5f, 7.5f, 9.0f, 10.5f, 12.0f, 13.5f, 15.0f, 16.5f, 18.0f, 19.5f, 20.5f
   };
   if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
   if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
@@ -2363,12 +2363,15 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   }
 
   // Handshake ACK & Connection Pipeline Status
+  WifiCredentials wcStatus;
+  storageDB.loadWifiCreds(wcStatus);
   JsonObject ackObj = doc.createNestedObject("ack");
   ackObj["verified"] = _ackVerified;
   ackObj["bootReason"] = ESP.getResetReason();
   ackObj["wifiConnected"] = (WiFi.status() == WL_CONNECTED);
-  ackObj["softApSsid"] = WIFI_AP_SSID;
+  ackObj["softApSsid"] = wcStatus.apSsid;
   ackObj["softApIp"] = WiFi.softAPIP().toString();
+  ackObj["staSsid"] = wcStatus.staSsid;
   ackObj["staIp"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
   ackObj["buzzerChimes"] = 3;
 

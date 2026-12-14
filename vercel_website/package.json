@@ -1,6 +1,6 @@
 {
   "name": "aethervolt-cyberrelay-website",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "Standalone Vercel Liquid Glassy Prism Project Showcase & Download Portal for AetherVolt / CyberRelay RTOS",
   "engines": {

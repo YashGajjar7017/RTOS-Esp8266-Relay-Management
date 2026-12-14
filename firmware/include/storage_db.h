@@ -119,7 +119,18 @@ struct ProtectedNvBackup {
   bool buzzerSilentMode;
   uint32_t extraTimeUsedSec;
   uint32_t weeklyExtraUsedSec;
+  char apSsid[33];
+  char apPass[34];
+  char staSsid[33];
+  char staPass[65];
   uint32_t checksum;
+};
+
+struct WifiCredentials {
+  char apSsid[33];
+  char apPass[34];
+  char staSsid[33];
+  char staPass[65];
 };
 
 struct SystemSettings {
@@ -151,9 +162,11 @@ public:
   StorageDB();
   bool begin();
 
-  // Settings Management
+  // Settings & Dynamic Wi-Fi Credentials Management (SoftAP + Router STA)
   bool loadSettings(SystemSettings& settings);
   bool saveSettings(const SystemSettings& settings);
+  bool loadWifiCreds(WifiCredentials& creds);
+  bool saveWifiCreds(const WifiCredentials& creds);
 
   // Operational State Persistence
   bool loadState(PersistentState& state);

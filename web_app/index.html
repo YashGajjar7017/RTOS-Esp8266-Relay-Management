@@ -316,8 +316,8 @@
             </svg>
           </div>
           <div>
-            <h2>AETHER-VOLT</h2>
-            <span class="brand-tag" id="brandDeviceTag">AetherVolt-Core-8266</span>
+            <h2>CORE-RTOS</h2>
+            <span class="brand-tag" id="brandDeviceTag">CoreRTOS-Node-8266</span>
           </div>
         </div>
         <button class="btn-close-sidebar" type="button" onclick="App.closeSidebar()"
@@ -524,8 +524,8 @@
           </button>
           <div class="view-heading-group">
             <h1 id="headerViewTitle">Relay Control</h1>
-            <span class="view-subheading hidden-mobile" id="headerViewSubtitle">AetherVolt-Core-8266 &bull; AP:
-              AetherVolt_RTOS_AP</span>
+            <span class="view-subheading hidden-mobile" id="headerViewSubtitle">CoreRTOS-Node-8266 &bull; AP:
+              CoreRTOS_Server_AP</span>
           </div>
         </div>
 
@@ -849,25 +849,25 @@
               <div class="qp-pill"><span>WIFI AREA</span><strong id="qpTxDbm">Lvl 2 • 5.0 dBm</strong></div>
             </div>
 
-            <!-- CUSTOM WI-FI AREA RANGE (1 = Micro Room .. 10 = Whole House) -->
+            <!-- CUSTOM WI-FI AREA RANGE (7.5..20.5 dBm — Router Channel Safe) -->
             <div id="wifiRangeControlCard" class="wifi-range-box">
               <div class="wifi-range-head">
-                <span>📡 Wi-Fi Area Range (1 = Very Small Area → 10 = Max)</span>
-                <strong id="wifiRangeControlBadge" class="quota-badge">Lvl 2/10 • 2.0 dBm (Small Room)</strong>
+                <span>📡 Wi-Fi Area TX Power (1 = Small Area → 10 = Max • Router Channel Safe)</span>
+                <strong id="wifiRangeControlBadge" class="quota-badge">Lvl 2/10 • 9.0 dBm (Room Safe)</strong>
               </div>
               <div class="slider-wrapper">
                 <input type="range" id="wifiRangeSlider" min="1" max="10" step="1" value="2"
                   oninput="App.onWifiRangePreview(this.value)" onchange="App.applyWifiRange(this.value)">
                 <div class="slider-ticks">
-                  <span>1 Micro (~1m)</span>
+                  <span>1 Low Area</span>
                   <span class="highlight">2 Room</span>
-                  <span>5 Apartment</span>
+                  <span>5 Home</span>
                   <span>8 Floor</span>
                   <span>10 Max</span>
                 </div>
               </div>
               <div class="wifi-range-chips" id="wifiRangeChips">
-                <button type="button" class="wifi-chip-btn" data-lvl="1" onclick="App.applyWifiRange(1)">1 Micro</button>
+                <button type="button" class="wifi-chip-btn" data-lvl="1" onclick="App.applyWifiRange(1)">1 Low</button>
                 <button type="button" class="wifi-chip-btn active" data-lvl="2" onclick="App.applyWifiRange(2)">2 Room</button>
                 <button type="button" class="wifi-chip-btn" data-lvl="5" onclick="App.applyWifiRange(5)">5 Home</button>
                 <button type="button" class="wifi-chip-btn" data-lvl="8" onclick="App.applyWifiRange(8)">8 Floor</button>
@@ -1681,7 +1681,7 @@
                 <span class="eyebrow">HARDWARE &amp; RF TELEMETRY</span>
                 <h2>Device &amp; Diagnostics</h2>
               </div>
-              <span class="info-badge">v4.0.0 LTS</span>
+              <span class="info-badge">v4.1.0 LTS</span>
             </div>
 
             <div class="analytics-metrics-grid">
@@ -1739,6 +1739,44 @@
             </div>
           </div>
 
+          <!-- Wi-Fi SoftAP & Router Credentials Editor Card (Req 2 & 3) -->
+          <div class="grid-card glass-card" style="margin-top: 20px; margin-bottom: 20px;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="eyebrow">RTOS NETWORK IDENTITY &amp; CREDENTIALS</span>
+                <h2>📡 Change Wi-Fi AP Name &amp; Router Credentials</h2>
+                <p class="card-subtext">Update your ESP8266 SoftAP SSID/Password and Home/Office Internet Router Wi-Fi directly from Local AP or Cloud MQTT (saved permanently in Flash/EEPROM).</p>
+              </div>
+              <span class="state-badge badge-active" id="wifiCredsStatusBadge">AP: CoreRTOS_Server_AP</span>
+            </div>
+
+            <div class="analytics-metrics-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+              <div class="form-group" style="margin:0;">
+                <label for="inpWifiApSsid">ESP8266 SoftAP Name (SSID)</label>
+                <input type="text" id="inpWifiApSsid" maxlength="32" placeholder="CoreRTOS_Server_AP">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label for="inpWifiApPass">SoftAP Password (min 8 chars, blank keeps current)</label>
+                <input type="password" id="inpWifiApPass" maxlength="32" placeholder="Leave blank to keep existing">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label for="inpWifiStaSsid">Router Wi-Fi Name (Internet SSID)</label>
+                <input type="text" id="inpWifiStaSsid" maxlength="32" placeholder="Asha">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label for="inpWifiStaPass">Router Wi-Fi Password (blank keeps current)</label>
+                <input type="password" id="inpWifiStaPass" maxlength="64" placeholder="Leave blank to keep existing">
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px;">
+              <button type="button" class="glass-button btn-primary" onclick="App.saveWifiCredentials()">
+                <span>💾 Save &amp; Apply Wi-Fi Credentials (Reboot ESP)</span>
+              </button>
+              <span class="field-hint" style="margin:0;">Saved in isolated EEPROM NV partition so future OTA updates keep your Wi-Fi settings.</span>
+            </div>
+          </div>
+
           <!-- Dynamic Multi-Relay Configuration Card -->
           <div class="grid-card glass-card relay-mgmt-card">
             <div class="card-header">
@@ -1790,7 +1828,7 @@
           <div class="grid-card glass-card" style="margin-top: 20px;">
             <div class="card-header">
               <div class="card-title-group">
-                <span class="eyebrow">WIRELESS FIRMWARE FLASHING (PORT 500 // v4.0.0 LTS)</span>
+                <span class="eyebrow">WIRELESS FIRMWARE FLASHING (PORT 500 // v4.1.0 LTS)</span>
                 <h2>📡 Wireless OTA Firmware Update (.bin)</h2>
                 <p class="card-subtext">Flash new ESP8266 firmware wirelessly via HTTP Port 500 (<code>/api/ota</code>
                   or <code>ArduinoOTA</code> <code>CyberRelay-ESP8266:500</code>). Plays <strong>3 Crisp Beeps for
@@ -1990,7 +2028,7 @@
                   <span class="status-dot dot-active" id="ackStep2Dot"></span>
                 </div>
                 <div class="ack-step-title">📶 SoftAP &amp; Wi-Fi Network</div>
-                <div class="ack-step-desc" id="ackStep2Desc">AP: Xenithra_Tech_Wifi</div>
+                <div class="ack-step-desc" id="ackStep2Desc">AP: CoreRTOS_Server_AP</div>
                 <div class="ack-step-detail" id="ackStep2Detail">IP: 192.168.4.1</div>
               </div>
 
@@ -2496,13 +2534,13 @@
       <h3 style="font-size: 1.25rem;">Connect Device Wi-Fi First</h3>
       <p class="modal-subtitle" style="margin: 10px auto 16px; font-size: 0.85rem; line-height: 1.5;">
         Your phone cannot reach the ESP8266 at <strong id="modalEspHostText">http://192.168.4.1</strong>.
-        Connect to ESP Wi-Fi (<strong>Xenithra_Tech_Wifi</strong>) — if already connected, turn OFF Mobile Data (4G/5G)
+        Connect to ESP Wi-Fi (<strong id="modalApSsidTitle">CoreRTOS_Server_AP</strong>) — if already connected, turn OFF Mobile Data (4G/5G)
         so Android routes local Wi-Fi, or switch to <strong>Cloud</strong> mode.
       </p>
       <div
         style="background: rgba(0,0,0,0.3); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 10px 14px; margin-bottom: 18px; text-align: left; font-size: 0.76rem; font-family: var(--font-mono);">
-        <div>• Wi-Fi SSID: <strong style="color:var(--accent-amber)">Xenithra_Tech_Wifi</strong></div>
-        <div>• Password: <strong style="color:var(--accent-amber)">XenOS@123</strong></div>
+        <div>• Wi-Fi SSID: <strong style="color:var(--accent-amber)" id="modalApSsidDisplay">CoreRTOS_Server_AP</strong></div>
+        <div>• Password: <strong style="color:var(--accent-amber)">XenOS@123 (or custom)</strong></div>
         <div>• Gateway IP: <strong style="color:var(--accent-cyan)">http://192.168.4.1</strong></div>
       </div>
       <div class="modal-actions" style="justify-content: center; gap: 8px;">
@@ -2898,7 +2936,7 @@
           <button type="button" class="glass-button btn-primary" style="flex:1;" onclick="App.openAltStoreSource()">⚡
             Open in AltStore / SideStore</button>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
-            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.ipa"
+            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.ipa"
             target="_blank" rel="noopener">⬇️ Download .IPA</a>
         </div>
 
@@ -2916,7 +2954,7 @@
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
             href="/install.html" target="_blank" rel="noopener">🌐 Installer Page</a>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
-            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.apk"
+            href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk"
             target="_blank" rel="noopener">🤖 Download .APK</a>
           <a class="glass-button btn-secondary" style="flex:1; text-align:center; text-decoration:none;"
             href="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management" target="_blank" rel="noopener">💻

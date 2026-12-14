@@ -44,8 +44,8 @@ void FirebaseClient::checkWiFiConnection() {
       stateManager.addSystemLog("WIFI_DISC", "STA Wi-Fi disconnected");
     }
     _wifiConnected = false;
-    // Prevent STA channel-hopping scans from dropping SoftAP phone clients while STA router is offline
-    WiFi.setAutoReconnect(WiFi.softAPgetStationNum() == 0);
+    // Always keep STA auto-reconnect enabled so Cloud recovers even when a phone is on SoftAP
+    WiFi.setAutoReconnect(true);
   }
 }
 

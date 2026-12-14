@@ -137,11 +137,12 @@ bool CloudClient::connectMqtt() {
     stateManager.soundAckBuzzer();
   }
 
-  // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained), then defer telemetry publish 250ms
+  // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained), then trigger clean non-retained telemetry on next tick
   String onlineAck = String("{\"online\":true,\"connectionLost\":false,\"device\":\"") + DEVICE_NAME + "\"}";
   mqttPublish(lwtTopic.c_str(), onlineAck, true);
 
-  _lastPublishMs = millis() - MQTT_SYNC_INTERVAL_MS + 250UL;
+  _lastPublishMs = 0;
+  stateManager.setTelemetryDirty();
   return true;
 }
 
@@ -490,6 +491,7 @@ void CloudClient::processCommandPayload(const String& payload) {
     }
   } else if (strcmp(action, "PING_ACK") == 0) {
     stateManager.setAckVerified(true);
+    stateManager.setTelemetryDirty();
   } else if (strcmp(action, "CHECK_ACK") == 0 || strcmp(action, "SOUND_ACK") == 0) {
     stateManager.soundAckBuzzer();
     stateManager.setAckVerified(true);
@@ -517,6 +519,34 @@ void CloudClient::processCommandPayload(const String& payload) {
   } else if (strcmp(action, "SET_SILENT_MODE") == 0) {
     bool en = doc["enabled"] | (doc["silent"] | false);
     stateManager.setSilentMode(en, requestedBy);
+  } else if (strcmp(action, "SET_WIFI_CREDS") == 0) {
+    WifiCredentials wc;
+    storageDB.loadWifiCreds(wc);
+    const char* aS = doc["apSsid"] | "";
+    const char* aP = doc["apPass"] | "";
+    const char* sS = doc["staSsid"] | "";
+    const char* sP = doc["staPass"] | "";
+    if (strlen(aS) >= 2 && strlen(aS) <= 32) {
+      strncpy(wc.apSsid, aS, sizeof(wc.apSsid) - 1);
+      wc.apSsid[sizeof(wc.apSsid) - 1] = '\0';
+    }
+    if (strlen(aP) >= 8 || (doc.containsKey("apPass") && strlen(aP) == 0 && doc["clearApPass"] == true)) {
+      strncpy(wc.apPass, aP, sizeof(wc.apPass) - 1);
+      wc.apPass[sizeof(wc.apPass) - 1] = '\0';
+    }
+    if (strlen(sS) >= 1 && strlen(sS) <= 32) {
+      strncpy(wc.staSsid, sS, sizeof(wc.staSsid) - 1);
+      wc.staSsid[sizeof(wc.staSsid) - 1] = '\0';
+    }
+    if (doc.containsKey("staPass") && strlen(sP) > 0) {
+      strncpy(wc.staPass, sP, sizeof(wc.staPass) - 1);
+      wc.staPass[sizeof(wc.staPass) - 1] = '\0';
+    }
+    storageDB.saveWifiCreds(wc);
+    stateManager.addSystemLog("WIFI_CFG", (String("Updated Wi-Fi AP=") + wc.apSsid + " STA=" + wc.staSsid).c_str());
+    publishTelemetryNow();
+    delay(100);
+    stateManager.safeRestart("MQTT_WIFI_CFG");
   } else if (strcmp(action, "RESTART_ESP") == 0) {
     publishTelemetryNow();
     delay(40);
@@ -574,12 +604,13 @@ void CloudClient::update() {
     }
     if (now - _lastRouterRetryMs >= ROUTER_RECONNECT_INTERVAL_MS) {
       _lastRouterRetryMs = now;
-      stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Recovery -> Re-establishing Router Wi-Fi");
-      Serial.println(F("[ROUTER_1H] Re-establishing Router STA connection after 1h offline interval..."));
-      WiFi.disconnect(false);
-      delay(40);
-      WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASSWORD);
-      stateManager.applyWifiTxPower();
+      if (WiFi.status() != WL_CONNECTED) {
+        WifiCredentials wc;
+        storageDB.loadWifiCreds(wc);
+        stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Recovery -> Re-establishing Router Wi-Fi");
+        Serial.println(F("[ROUTER_1H] Re-establishing Router STA connection after 1h offline interval..."));
+        WiFi.begin(wc.staSsid, wc.staPass);
+      }
     }
   }
 

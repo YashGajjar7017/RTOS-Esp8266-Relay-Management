@@ -16,10 +16,10 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "4.0.0",
-          "date": "2026-12-13T01:00:00+05:30",
-          "localizedDescription": "Final LTS v4.0.0 with Classic Glassy Prism UI, Custom Wi-Fi Range (1-10), Exact Used Extra Hrs, Accurate Cycle Counter & Calendar, and Dual AP/Cloud MQTT.",
-          "downloadURL": "https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.0.0/CyberRelay-RTOS.ipa",
+          "version": "4.1.0",
+          "date": "2026-12-14T12:00:00+05:30",
+          "localizedDescription": "Long-Term Stable v4.1.0-LTS with CoreRTOS_Server_AP, live in-app Wi-Fi AP/Router credential editor, router-safe RF TX power control, reliable auto-failover Cloud MQTT (emqx/hivemq), and 115200-baud AP Admin UART console.",
+          "downloadURL": "https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.ipa",
           "size": 2288345
         }
       ],

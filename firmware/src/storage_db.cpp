@@ -123,6 +123,16 @@ bool StorageDB::begin() {
       saveScheduleTime(st);
       Serial.println(F("[DB] Restored schedule & Sunday quota from protected EEPROM partition!"));
     }
+    if (!LittleFS.exists("/wifi.json") && strlen(bk.apSsid) > 0) {
+      WifiCredentials wc;
+      memset(&wc, 0, sizeof(wc));
+      strncpy(wc.apSsid, bk.apSsid, sizeof(wc.apSsid) - 1);
+      strncpy(wc.apPass, bk.apPass, sizeof(wc.apPass) - 1);
+      strncpy(wc.staSsid, bk.staSsid, sizeof(wc.staSsid) - 1);
+      strncpy(wc.staPass, bk.staPass, sizeof(wc.staPass) - 1);
+      saveWifiCreds(wc);
+      Serial.println(F("[DB] Restored custom Wi-Fi credentials from protected EEPROM partition!"));
+    }
   }
 
   return true;
@@ -767,6 +777,12 @@ bool StorageDB::saveScheduleTime(const ScheduleTimeStore& store) {
   bk.extraTimeUsedSec = _analytics.extraTimeUsedSec;
   bk.weeklyExtraUsedSec = store.weeklyExtraUsedSec;
   bk.targetEndEpoch = store.targetEndEpoch;
+  WifiCredentials curW;
+  loadWifiCreds(curW);
+  strncpy(bk.apSsid, curW.apSsid, sizeof(bk.apSsid) - 1);
+  strncpy(bk.apPass, curW.apPass, sizeof(bk.apPass) - 1);
+  strncpy(bk.staSsid, curW.staSsid, sizeof(bk.staSsid) - 1);
+  strncpy(bk.staPass, curW.staPass, sizeof(bk.staPass) - 1);
   saveNvBackup(bk);
   return true;
 }
@@ -1093,6 +1109,72 @@ bool StorageDB::saveSettings(const SystemSettings& settings) {
   if (!f) return false;
   serializeJson(doc, f);
   f.close();
+  return true;
+}
+
+bool StorageDB::loadWifiCreds(WifiCredentials& creds) {
+  memset(&creds, 0, sizeof(creds));
+  strncpy(creds.apSsid, WIFI_AP_SSID, sizeof(creds.apSsid) - 1);
+  strncpy(creds.apPass, WIFI_AP_PASSWORD, sizeof(creds.apPass) - 1);
+  strncpy(creds.staSsid, WIFI_STA_SSID, sizeof(creds.staSsid) - 1);
+  strncpy(creds.staPass, WIFI_STA_PASSWORD, sizeof(creds.staPass) - 1);
+  if (!_fsMounted || !LittleFS.exists("/wifi.json")) {
+    return false;
+  }
+  File f = LittleFS.open("/wifi.json", "r");
+  if (!f) return false;
+  StaticJsonDocument<384> doc;
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err) return false;
+
+  const char* aS = doc["apSsid"] | "";
+  const char* aP = doc["apPass"] | "";
+  const char* sS = doc["staSsid"] | "";
+  const char* sP = doc["staPass"] | "";
+  if (strlen(aS) >= 2) {
+    strncpy(creds.apSsid, aS, sizeof(creds.apSsid) - 1);
+    creds.apSsid[sizeof(creds.apSsid) - 1] = '\0';
+  }
+  if (doc.containsKey("apPass")) {
+    strncpy(creds.apPass, aP, sizeof(creds.apPass) - 1);
+    creds.apPass[sizeof(creds.apPass) - 1] = '\0';
+  }
+  if (strlen(sS) >= 1) {
+    strncpy(creds.staSsid, sS, sizeof(creds.staSsid) - 1);
+    creds.staSsid[sizeof(creds.staSsid) - 1] = '\0';
+  }
+  if (doc.containsKey("staPass")) {
+    strncpy(creds.staPass, sP, sizeof(creds.staPass) - 1);
+    creds.staPass[sizeof(creds.staPass) - 1] = '\0';
+  }
+  return true;
+}
+
+bool StorageDB::saveWifiCreds(const WifiCredentials& creds) {
+  if (!_fsMounted) return false;
+  StaticJsonDocument<384> doc;
+  doc["apSsid"] = creds.apSsid;
+  doc["apPass"] = creds.apPass;
+  doc["staSsid"] = creds.staSsid;
+  doc["staPass"] = creds.staPass;
+  File f = LittleFS.open("/wifi.json", "w");
+  if (!f) return false;
+  serializeJson(doc, f);
+  f.close();
+
+  ProtectedNvBackup bk;
+  if (!loadNvBackup(bk)) {
+    memset(&bk, 0, sizeof(bk));
+    bk.magic = EEPROM_BACKUP_MAGIC;
+    bk.wifiRangeLevel = WIFI_RANGE_DEFAULT_LEVEL;
+    bk.otaPort500Enabled = OTA_PORT_500_DEFAULT;
+  }
+  strncpy(bk.apSsid, creds.apSsid, sizeof(bk.apSsid) - 1);
+  strncpy(bk.apPass, creds.apPass, sizeof(bk.apPass) - 1);
+  strncpy(bk.staSsid, creds.staSsid, sizeof(bk.staSsid) - 1);
+  strncpy(bk.staPass, creds.staPass, sizeof(bk.staPass) - 1);
+  saveNvBackup(bk);
   return true;
 }
 

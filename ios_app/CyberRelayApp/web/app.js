@@ -84,7 +84,7 @@ const App = (() => {
     lastAckMs: 0,
     cloudConnectionLost: false,
     espOtpHashes: {},
-    deviceName: 'AetherVolt-Core-8266',
+    deviceName: 'CoreRTOS-Node-8266',
     watchdog: { hwTimeoutSec: 8, feeds: 0, recoveries: 0, minHeap: 0, resetReason: 'PowerOn' },
 
     theme: 'default',
@@ -183,8 +183,9 @@ const App = (() => {
       connectivityFault: false,
       vercelRetries: 0,
       routerRetryInSec: 0,
-      wifiRangeLevel: 2,
-      wifiTxPowerDbm: 5.0
+    silentMode: false,
+    wifiRangeLevel: 2,
+    wifiTxPowerDbm: 9.0
     },
     weeklyQuota: {
       usedSec: 0,
@@ -283,8 +284,9 @@ const App = (() => {
       verified: false,
       bootReason: 'Power On',
       wifiConnected: false,
-      softApSsid: 'Xenithra_Tech_Wifi',
+      softApSsid: 'CoreRTOS_Server_AP',
       softApIp: '192.168.4.1',
+      staSsid: 'Asha',
       staIp: '0.0.0.0',
       buzzerChimes: 3
     },
@@ -1794,7 +1796,7 @@ const App = (() => {
           state.ackTesting = false;
           updateUI();
         }
-      }, 6500);
+      }, 10000);
     } else {
       state.cloudConnected = false;
       disconnectMqttCloud();
@@ -2523,8 +2525,8 @@ const App = (() => {
   // 2A. ALTERNATE ZERO-CONFIG WORLDWIDE MQTT CLOUD (OVER WEBSOCKETS)
   // ---------------------------------------------------------------------------
   const MQTT_WS_ENDPOINTS = [
-    'wss://broker.hivemq.com:8884/mqtt',
-    'wss://broker.emqx.io:8084/mqtt'
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
   ];
 
   const mqttState = {
@@ -2683,10 +2685,6 @@ const App = (() => {
     mqttState.connecting = true;
     mqttState.rxBuffer = new Uint8Array(0);
 
-    // Keep App pinned to hivemq (idx 0) to match ESP8266 primary broker unless hivemq failed 2+ TCP handshakes
-    if (mqttState.consecutivePrimaryFails < 2) {
-      mqttState.brokerIdx = 0;
-    }
     const reqSeq = state._connSwitchSeq || 0;
     const url = MQTT_WS_ENDPOINTS[mqttState.brokerIdx % MQTT_WS_ENDPOINTS.length];
     const clientId = 'cyberrelay_app_' + Math.random().toString(36).substring(2, 10);
@@ -2842,16 +2840,13 @@ const App = (() => {
         if (mqttState._liveAckWatchdog) clearTimeout(mqttState._liveAckWatchdog);
         mqttState._liveAckWatchdog = setTimeout(() => {
           if (ws === mqttState.ws && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
-            // Re-send PING_ACK on active broker before switching brokers so we don't split-brain from ESP!
-            safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
-              action: 'PING_ACK',
-              cmdId: `ack3_${Date.now()}`,
-              requestedBy: state.currentUser ? state.currentUser.username : 'APP_USER',
-              timestamp: Math.floor(Date.now() / 1000)
-            }), false));
-            logConsole('FIREBASE', 'Waiting live ESP MQTT reply -> sent follow-up PING_ACK');
+            const nextIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
+            logConsole('FIREBASE', `No live ESP reply on ${MQTT_WS_ENDPOINTS[mqttState.brokerIdx % MQTT_WS_ENDPOINTS.length]} -> Failing over to ${MQTT_WS_ENDPOINTS[nextIdx]}...`);
+            mqttState.brokerIdx = nextIdx;
+            disconnectMqttCloud();
+            connectMqttCloud();
           }
-        }, 5000);
+        }, 3500);
         if (mqttState.pingTimer) clearInterval(mqttState.pingTimer);
         mqttState.pingTimer = setInterval(() => {
           if (!mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) return;
@@ -2917,7 +2912,7 @@ const App = (() => {
           }
           logConsole('ERR', `⚠️ MQTT LWT Disconnect ACK: ${data.device || 'ESP8266'} lost connection (${data.reason || 'OFFLINE'})`);
           toast(`⚠️ ${data.device || 'ESP8266'} Cloud Connection Lost (MQTT LWT)!`, 'error');
-          pushNotification('⚠️', 'ESP8266 Cloud Connection Lost', `${data.device || 'AetherVolt-Core-8266'} disconnected from MQTT broker.`);
+          pushNotification('⚠️', 'ESP8266 Cloud Connection Lost', `${data.device || 'CoreRTOS-Node-8266'} disconnected from MQTT broker.`);
           updateUI();
         } else if (data.online === true) {
           state.cloudConnectionLost = false;
@@ -2928,7 +2923,7 @@ const App = (() => {
         state.pingMs = 35;
         if (data.wifiRssi !== undefined && data.wifiRssi !== 0) state.wifiRssi = data.wifiRssi;
         applyTelemetryData(data);
-        if (!isRetained) {
+        if (!isRetained || (!state.lastAckMs && data.uptimeSeconds !== undefined && state._lastMqttRetainedUp !== undefined && data.uptimeSeconds !== state._lastMqttRetainedUp)) {
           state.cloudConnectionLost = false;
           mqttState._awaitingLiveAck = false;
           if (mqttState._liveAckWatchdog) {
@@ -2947,6 +2942,9 @@ const App = (() => {
           state.lastAckMs = Date.now();
           state.consecutiveErrors = 0;
           hideConnNotice();
+        }
+        if (isRetained && data.uptimeSeconds !== undefined) {
+          state._lastMqttRetainedUp = data.uptimeSeconds;
         }
         updateUI();
       }
@@ -3103,7 +3101,7 @@ const App = (() => {
     const text = document.getElementById('connNoticeText');
     if (banner && text) {
       if (state.connectionMode === 'local') {
-        text.textContent = `Connecting to ESP8266 (${state.espHost})... Not connected to Wi-Fi 'Xenithra_Tech_Wifi'?`;
+        text.textContent = `Connecting to ESP8266 (${state.espHost})... Not connected to Wi-Fi '${state.ack?.softApSsid || 'CoreRTOS_Server_AP'}'?`;
       } else {
         text.textContent = `Connecting to Worldwide Cloud (MQTT ${state.system.mqttBroker || 'broker.hivemq.com'})... Check internet connection.`;
       }
@@ -3516,6 +3514,22 @@ const App = (() => {
 
     if (data.ack) {
       state.ack = { ...state.ack, ...data.ack };
+      const apInp = document.getElementById('inpWifiApSsid');
+      const staInp = document.getElementById('inpWifiStaSsid');
+      const wBadge = document.getElementById('wifiCredsStatusBadge');
+      const hdrSub = document.getElementById('headerViewSubtitle');
+      const mSsid = document.getElementById('modalApSsidDisplay');
+      const mTitle = document.getElementById('modalApSsidTitle');
+      if (data.ack.softApSsid) {
+        if (apInp && document.activeElement !== apInp && !apInp.value) apInp.value = data.ack.softApSsid;
+        if (wBadge) wBadge.textContent = `AP: ${data.ack.softApSsid}`;
+        if (hdrSub && state.activeView === 'control') hdrSub.textContent = `${state.deviceName} • AP: ${data.ack.softApSsid}`;
+        if (mSsid) mSsid.textContent = data.ack.softApSsid;
+        if (mTitle) mTitle.textContent = data.ack.softApSsid;
+      }
+      if (data.ack.staSsid && staInp && document.activeElement !== staInp && !staInp.value) {
+        staInp.value = data.ack.staSsid;
+      }
     }
 
     if (data.otpHashes && typeof data.otpHashes === 'object') {
@@ -4779,13 +4793,13 @@ const App = (() => {
   // TIMER CONFIG / SETTINGS
   // ---------------------------------------------------------------------------
   const WIFI_RANGE_TABLE = {
-    1: { dbm: 3.5, label: 'Micro (~2m)' },
-    2: { dbm: 5.0, label: 'Small Room' },
-    3: { dbm: 7.0, label: 'Studio' },
-    4: { dbm: 9.0, label: 'Room + Hall' },
-    5: { dbm: 11.5, label: 'Apartment' },
-    6: { dbm: 14.0, label: '2-Room Home' },
-    7: { dbm: 16.0, label: 'Full Floor' },
+    1: { dbm: 7.5, label: 'Low AP Area' },
+    2: { dbm: 9.0, label: 'Room Safe' },
+    3: { dbm: 10.5, label: 'Studio' },
+    4: { dbm: 12.0, label: 'Room + Hall' },
+    5: { dbm: 13.5, label: 'Apartment' },
+    6: { dbm: 15.0, label: '2-Room Home' },
+    7: { dbm: 16.5, label: 'Full Floor' },
     8: { dbm: 18.0, label: 'Wide Floor' },
     9: { dbm: 19.5, label: 'Multi-Floor' },
     10: { dbm: 20.5, label: 'Max Range' }
@@ -4808,6 +4822,49 @@ const App = (() => {
       const bLvl = parseInt(btn.getAttribute('data-lvl') || '0', 10);
       btn.classList.toggle('active', bLvl === lvl);
     });
+  }
+
+  async function saveWifiCredentials() {
+    if (!state.currentUser || state.currentUser.role !== 'admin') {
+      toast('Super Admin (Yash_Gajjar) required to change Wi-Fi credentials', 'error');
+      return;
+    }
+    if (!requireEspAck('Save Wi-Fi Credentials')) return;
+    const apSsid = (document.getElementById('inpWifiApSsid')?.value || '').trim();
+    const apPass = (document.getElementById('inpWifiApPass')?.value || '').trim();
+    const staSsid = (document.getElementById('inpWifiStaSsid')?.value || '').trim();
+    const staPass = (document.getElementById('inpWifiStaPass')?.value || '').trim();
+
+    if (!apSsid || apSsid.length < 2) {
+      toast('Enter a valid SoftAP Name (2-32 chars)', 'error');
+      return;
+    }
+    if (apPass && apPass.length < 8) {
+      toast('SoftAP Password must be at least 8 characters (or leave blank to keep current)', 'error');
+      return;
+    }
+    if (!staSsid) {
+      toast('Enter your Router Wi-Fi Name (SSID)', 'error');
+      return;
+    }
+    if (!confirm(`Update ESP8266 Wi-Fi Credentials?\nAP: ${apSsid}\nRouter: ${staSsid}\n\nESP8266 will reboot once to apply.`)) {
+      return;
+    }
+    const payload = {
+      apSsid,
+      staSsid,
+      requestedBy: state.currentUser.username
+    };
+    if (apPass) payload.apPass = apPass;
+    if (staPass) payload.staPass = staPass;
+
+    toast('Saving Wi-Fi credentials to Flash/EEPROM & rebooting ESP8266...', 'success');
+    syncDetailsToVercel('WIFI_CREDS', `AP=${apSsid}, Router=${staSsid}`);
+    await executeControlCommand('set_wifi_creds', payload);
+    const apPassInp = document.getElementById('inpWifiApPass');
+    const staPassInp = document.getElementById('inpWifiStaPass');
+    if (apPassInp) apPassInp.value = '';
+    if (staPassInp) staPassInp.value = '';
   }
 
   function onWifiRangePreview(val) {
@@ -6054,9 +6111,9 @@ const App = (() => {
         }
       }
 
-      await dbPutOtaBlob('staged_github_fw', { name: `AetherVolt-v${manifest.version || '4.0.0-LTS'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
+      await dbPutOtaBlob('staged_github_fw', { name: `CoreRTOS-v${manifest.version || '4.1.0-LTS'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
       setStatus(`Downloaded & SHA-256 verified all ${totalParts} GitHub parts (${Math.round(totalLen / 1024)} KB). Flashing to ESP8266 AP...`);
-      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.0.0-LTS'}.bin`, {
+      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.1.0-LTS'}.bin`, {
         transferMode: 'chunks',
         prebuiltParts: partBlobs
       });
@@ -6138,13 +6195,13 @@ const App = (() => {
         vBases.push('https://rtos-esp-8266-relay-management.vercel.app');
 
         let ltsBytes = null;
-        let ltsName = 'CyberRelay-LTS-v4.0.0.bin';
+        let ltsName = 'CyberRelay-LTS-v4.1.0.bin';
         for (const vb of vBases) {
           try {
             setOtaChunkProgress(4, 16, `Checking Locked LTS Channel on ${vb}...`);
             const mRes = await fetch(`${vb}/lts/lts_manifest.json?t=${Date.now()}`, { cache: 'no-store' });
             const meta = mRes && mRes.ok ? await safeParseJsonWithRaw(mRes) : null;
-            const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v4.0.0.bin';
+            const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v4.1.0.bin';
             const bRes = await fetch(`${vb}/lts/${fileSlug}?t=${Date.now()}`, { cache: 'no-store' });
             if (bRes && bRes.ok) {
               const ab = await bRes.arrayBuffer();
@@ -6410,7 +6467,7 @@ const App = (() => {
     // Stage 2: SoftAP & Wi-Fi Network
     const s2Desc = document.getElementById('ackStep2Desc');
     const s2Detail = document.getElementById('ackStep2Detail');
-    if (s2Desc) s2Desc.textContent = `SoftAP: ${state.ack.softApSsid || 'Xenithra_Tech_Wifi'} (${state.ack.softApIp || '192.168.4.1'})`;
+    if (s2Desc) s2Desc.textContent = `SoftAP: ${state.ack.softApSsid || 'CoreRTOS_Server_AP'} (${state.ack.softApIp || '192.168.4.1'})`;
     if (s2Detail) {
       if (state.ack.wifiConnected && state.ack.staIp && state.ack.staIp !== '0.0.0.0') {
         s2Detail.textContent = `Station: Connected (${state.ack.staIp}) ${state.wifiRssi ? state.wifiRssi + 'dBm' : ''}`;
@@ -8106,6 +8163,7 @@ const App = (() => {
     cancelWaitingRequest,
     onTimerInput,
     onWifiRangePreview,
+    saveWifiCredentials,
     applyWifiRange,
     saveTimers,
     saveAutoSchedule,

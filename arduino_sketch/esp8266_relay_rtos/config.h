@@ -61,12 +61,12 @@
 #define OTA_PORT                  500      // Dedicated OTA Updater HTTP Port (:500)
 #define ARDUINO_OTA_PORT          8266     // Dedicated ArduinoIDE OTA Port (avoids TCP 500 port collision)
 #define OTA_PORT_500_DEFAULT      true     // Default state persisted in Flash (/settings.json)
-#define EEPROM_BACKUP_MAGIC       0xA7E95305UL // Dedicated EEPROM (0x3FB000) NV partition signature
-#define DEVICE_NAME               "AetherVolt-Core-8266"
-#define WIFI_RANGE_MIN_LEVEL      1        // Level 1 = ~1 dBm (Very Small Area, 1-2m)
-#define WIFI_RANGE_MAX_LEVEL      10       // Level 10 = 20.5 dBm (Maximum Whole-Home Range)
-#define WIFI_RANGE_DEFAULT_LEVEL  2        // Default custom level 2 (2.0 dBm)
-#define WIFI_TX_POWER_DBM         2.0f     // Fallback TX power when using default level 2
+#define EEPROM_BACKUP_MAGIC       0xA7E95306UL // Dedicated EEPROM (0x3FB000) NV partition signature
+#define DEVICE_NAME               "CoreRTOS-Node-8266"
+#define WIFI_RANGE_MIN_LEVEL      1        // Level 1 = ~7.5 dBm (Low Local AP Area, Router Channel Safe)
+#define WIFI_RANGE_MAX_LEVEL      10       // Level 10 = 20.5 dBm (Maximum Range)
+#define WIFI_RANGE_DEFAULT_LEVEL  2        // Default custom level 2 (9.0 dBm)
+#define WIFI_TX_POWER_DBM         9.0f     // Fallback TX power when using default level 2
 #define WATCHDOG_TIMEOUT_SEC      8        // ESP8266 Hardware Watchdog (8 seconds)
 #define MIN_SAFE_HEAP_BYTES       5200     // Software Watchdog heap floor protection
 #define TIME_WIFI_PRIORITY_SEC    10       // Priority 1: allow Wi-Fi NTP 10s before falling back to Phone AP time
@@ -77,7 +77,7 @@
 // -------------------------------------------------------------------------
 // 3. WI-FI ACCESS POINT & INTERNET STATION CONFIGURATION
 // -------------------------------------------------------------------------
-#define WIFI_AP_SSID              "AetherVolt_RTOS_AP"
+#define WIFI_AP_SSID              "CoreRTOS_Server_AP"
 #define WIFI_AP_PASSWORD          "XenOS@123"      // SoftAP password
 #define WIFI_AP_CHANNEL           1
 #define WIFI_AP_MAX_CONN          8
@@ -161,8 +161,8 @@
 // -------------------------------------------------------------------------
 // Zero-Config Worldwide MQTT Broker (Works instantly without console DB setup)
 #define MQTT_ENABLED              true
-#define MQTT_BROKER_PRIMARY       "broker.hivemq.com"
-#define MQTT_BROKER_FALLBACK      "broker.emqx.io"
+#define MQTT_BROKER_PRIMARY       "broker.emqx.io"
+#define MQTT_BROKER_FALLBACK      "broker.hivemq.com"
 #define MQTT_BROKER_PORT          1883
 #define MQTT_TOPIC_PREFIX         "cyberrelay/yash_gajjar_8266"
 #define MQTT_SYNC_INTERVAL_MS     3000
@@ -203,4 +203,4 @@
 #define MAX_USERS                 8
 #define INCODE_MASTER_OTP         "170826" // Built-in in-code Admin / Offline verification OTP
 #define INCODE_OPERATOR_OTP       "202607" // Built-in in-code Operator fallback OTP
-#define FIRMWARE_VERSION          "4.0.0-LTS"
+#define FIRMWARE_VERSION          "4.1.0-LTS"

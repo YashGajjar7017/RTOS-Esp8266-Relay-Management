@@ -924,6 +924,51 @@ void WebServerAPI::handlePostControl() {
     sendJsonResponse(200, en ? "{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer muted & stopped immediately\"}"
                              : "{\"success\":true,\"silentMode\":false,\"message\":\"Silent Mode OFF — Acoustic buzzer active\"}");
   }
+  else if (strcmp(action, "set_wifi_creds") == 0) {
+    if (strcmp(userRole, "admin") != 0) {
+      sendError(403, "Only Super Administrator can update Wi-Fi credentials.");
+      return;
+    }
+    WifiCredentials wc;
+    storageDB.loadWifiCreds(wc);
+    const char* aS = doc["apSsid"] | "";
+    const char* aP = doc["apPass"] | "";
+    const char* sS = doc["staSsid"] | "";
+    const char* sP = doc["staPass"] | "";
+    if (strlen(aP) > 0 && strlen(aP) < 8) {
+      sendError(400, "SoftAP password must be at least 8 characters (or leave blank to keep current).");
+      return;
+    }
+    if (strlen(aS) >= 2 && strlen(aS) <= 32) {
+      strncpy(wc.apSsid, aS, sizeof(wc.apSsid) - 1);
+      wc.apSsid[sizeof(wc.apSsid) - 1] = '\0';
+    }
+    if (strlen(aP) >= 8) {
+      strncpy(wc.apPass, aP, sizeof(wc.apPass) - 1);
+      wc.apPass[sizeof(wc.apPass) - 1] = '\0';
+    }
+    if (strlen(sS) >= 1 && strlen(sS) <= 32) {
+      strncpy(wc.staSsid, sS, sizeof(wc.staSsid) - 1);
+      wc.staSsid[sizeof(wc.staSsid) - 1] = '\0';
+    }
+    if (strlen(sP) > 0) {
+      strncpy(wc.staPass, sP, sizeof(wc.staPass) - 1);
+      wc.staPass[sizeof(wc.staPass) - 1] = '\0';
+    }
+    storageDB.saveWifiCreds(wc);
+    stateManager.addSystemLog("WIFI_CFG", (String("Saved AP=") + wc.apSsid + " STA=" + wc.staSsid).c_str());
+    StaticJsonDocument<224> resp;
+    resp["success"] = true;
+    resp["restarting"] = true;
+    resp["apSsid"] = wc.apSsid;
+    resp["staSsid"] = wc.staSsid;
+    resp["message"] = String("Wi-Fi saved (AP: ") + wc.apSsid + ", Router: " + wc.staSsid + "). Rebooting ESP8266 to apply...";
+    String out;
+    serializeJson(resp, out);
+    sendJsonResponse(200, out);
+    delay(120);
+    stateManager.safeRestart("APP_WIFI_CFG");
+  }
   else if (strcmp(action, "restart_esp") == 0) {
     if (strcmp(userRole, "admin") != 0) {
       sendError(403, "Only Super Administrator can restart ESP8266.");

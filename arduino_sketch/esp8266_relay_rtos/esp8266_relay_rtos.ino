@@ -86,7 +86,9 @@ void setup() {
   // 2. Initialize Hardware Relay & Touch State Manager
   stateManager.begin();
 
-  // 3. Configure Wi-Fi Dual AP + Station Mode & Custom TX Power Level (1..10)
+  // 3. Configure Wi-Fi Dual AP + Station Mode using persisted Flash/EEPROM credentials & TX Level
+  WifiCredentials wifiCreds;
+  storageDB.loadWifiCreds(wifiCreds);
   WiFi.mode(WIFI_AP_STA);
   stateManager.applyWifiTxPower();
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
@@ -96,21 +98,20 @@ void setup() {
     IPAddress(255, 255, 255, 0)
   );
 
-  bool apStarted = WiFi.softAP(WIFI_AP_SSID, strlen(WIFI_AP_PASSWORD) ? WIFI_AP_PASSWORD : NULL, WIFI_AP_CHANNEL, false, WIFI_AP_MAX_CONN);
+  bool apStarted = WiFi.softAP(wifiCreds.apSsid, strlen(wifiCreds.apPass) >= 8 ? wifiCreds.apPass : NULL, WIFI_AP_CHANNEL, false, WIFI_AP_MAX_CONN);
   if (apStarted) {
     float dbm = stateManager.getWifiTxPowerDbm();
-    Serial.printf("[WIFI] Access Point '%s' initialized (Range %u/10 = %.1f dBm).\n", WIFI_AP_SSID, stateManager.getWifiRangeLevel(), dbm);
+    Serial.printf("[WIFI] Access Point '%s' initialized (Range %u/10 = %.1f dBm).\n", wifiCreds.apSsid, stateManager.getWifiRangeLevel(), dbm);
     Serial.printf("[WIFI] Connect to Wi-Fi and browse to: http://%s\n", WiFi.softAPIP().toString().c_str());
-    stateManager.addSystemLog("AP_START", (String("SoftAP '") + WIFI_AP_SSID + "' (" + stateManager.getWifiRangeLevel() + "/10)").c_str());
+    stateManager.addSystemLog("AP_START", (String("SoftAP '") + wifiCreds.apSsid + "' (" + stateManager.getWifiRangeLevel() + "/10)").c_str());
   }
 
   #if ENABLE_INTERNET_WIFI
-    if (strlen(WIFI_STA_SSID) > 0 && strcmp(WIFI_STA_SSID, "Home_WiFi_Name") != 0) {
-      WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASSWORD);
-      stateManager.applyWifiTxPower();
+    if (strlen(wifiCreds.staSsid) > 0 && strcmp(wifiCreds.staSsid, "Home_WiFi_Name") != 0) {
+      WiFi.begin(wifiCreds.staSsid, wifiCreds.staPass);
       Serial.printf("[WIFI] Connecting to Internet Router: %s (Range %u/10 = %.1f dBm)\n",
-        WIFI_STA_SSID, stateManager.getWifiRangeLevel(), stateManager.getWifiTxPowerDbm());
-      stateManager.addSystemLog("WIFI_STA", (String("Connecting to ") + WIFI_STA_SSID).c_str());
+        wifiCreds.staSsid, stateManager.getWifiRangeLevel(), stateManager.getWifiTxPowerDbm());
+      stateManager.addSystemLog("WIFI_STA", (String("Connecting to ") + wifiCreds.staSsid).c_str());
     }
   #endif
 
