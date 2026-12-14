@@ -21,9 +21,15 @@ public class WebAppInterface {
 
     private final Context context;
     private final SharedPreferences prefs;
+    private final android.webkit.WebView webView;
 
     public WebAppInterface(Context context) {
+        this(context, null);
+    }
+
+    public WebAppInterface(Context context, android.webkit.WebView webView) {
         this.context = context;
+        this.webView = webView;
         this.prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
     }
 
@@ -356,6 +362,162 @@ public class WebAppInterface {
         if (topic != null && !topic.trim().isEmpty()) {
             prefs.edit().putString("ntfy_topic", topic.trim()).apply();
         }
+    }
+
+    @JavascriptInterface
+    public String getAppVersionInfo() {
+        try {
+            android.content.pm.PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            int code = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ? (int) pi.getLongVersionCode() : pi.versionCode;
+            return "{\"versionCode\":" + code + ",\"versionName\":\"" + escapeJson(pi.versionName) + "\",\"platform\":\"ANDROID_NATIVE\"}";
+        } catch (Exception e) {
+            return "{\"versionCode\":6,\"versionName\":\"4.1.6-LTS\",\"platform\":\"ANDROID_NATIVE\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean canRequestPackageInstalls() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return context.getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    @JavascriptInterface
+    public void openInstallPermissionSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.content.Intent i = new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + context.getPackageName()));
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitApkProgress(final int pct, final String msg, final boolean done, final boolean ok) {
+        if (webView == null) return;
+        final String js = "window.App && App.onNativeApkUpdateProgress && App.onNativeApkUpdateProgress("
+                + pct + ",\"" + escapeJson(msg) + "\"," + done + "," + ok + ");";
+        CyberNetHelper.runMain(() -> {
+            try {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    @JavascriptInterface
+    public void downloadAndInstallApk(final String apkUrl) {
+        if (apkUrl == null || (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://"))) {
+            emitApkProgress(0, "Invalid APK server URL", true, false);
+            return;
+        }
+        emitApkProgress(2, "Preparing Internet route & downloading APK...", false, true);
+        CyberNetHelper.runBg(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                // Temporarily release SoftAP bind so APK downloads cleanly over router Wi-Fi / Mobile Data
+                CyberNetHelper.bindToLocalWifi(context, false);
+                java.io.File updDir = new java.io.File(context.getFilesDir(), "app_update");
+                if (!updDir.exists()) updDir.mkdirs();
+                java.io.File outFile = new java.io.File(updDir, ApkUpdateProvider.APK_FILENAME);
+                java.io.File tmpFile = new java.io.File(updDir, "CyberRelay-Update.tmp");
+
+                String curUrl = apkUrl.trim();
+                for (int hops = 0; hops < 6; hops++) {
+                    java.net.URL u = new java.net.URL(curUrl);
+                    conn = (java.net.HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(12000);
+                    conn.setReadTimeout(20000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", "CyberRelay-Android-Updater/6");
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect location");
+                        curUrl = new java.net.URL(u, loc).toString();
+                        continue;
+                    }
+                    if (code != 200) throw new Exception("HTTP " + code + " from server");
+                    break;
+                }
+
+                long total = conn.getContentLengthLong();
+                java.io.InputStream is = conn.getInputStream();
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(tmpFile);
+                byte[] buf = new byte[8192];
+                long got = 0;
+                int lastPct = 5;
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                    got += n;
+                    if (total > 0) {
+                        int pct = (int) Math.min(96, 5 + (got * 90) / total);
+                        if (pct >= lastPct + 5) {
+                            lastPct = pct;
+                            emitApkProgress(pct, "Downloading update (" + (got / 1024) + " / " + (total / 1024) + " KB)...", false, true);
+                        }
+                    }
+                }
+                fos.flush();
+                fos.close();
+                is.close();
+
+                if (got < 50000) throw new Exception("Downloaded APK too small (" + got + " B)");
+                java.io.FileInputStream fis = new java.io.FileInputStream(tmpFile);
+                byte[] sig = new byte[2];
+                int rSig = fis.read(sig);
+                fis.close();
+                if (rSig < 2 || sig[0] != 'P' || sig[1] != 'K') {
+                    throw new Exception("Invalid APK archive signature (expected PK)");
+                }
+                if (outFile.exists()) outFile.delete();
+                if (!tmpFile.renameTo(outFile)) throw new Exception("Failed to stage APK file");
+
+                emitApkProgress(98, "APK verified (" + (got / 1024) + " KB). Launching installer...", false, true);
+                final android.net.Uri apkUri = android.net.Uri.parse("content://" + ApkUpdateProvider.AUTHORITY + "/" + ApkUpdateProvider.APK_FILENAME);
+                CyberNetHelper.runMain(() -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
+                            emitApkProgress(99, "Allow 'Install unknown apps' for CyberRelay, then tap Update again.", true, false);
+                            openInstallPermissionSettings();
+                            return;
+                        }
+                        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE);
+                        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        intent.putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+                        intent.putExtra(android.content.Intent.EXTRA_RETURN_RESULT, true);
+                        context.startActivity(intent);
+                        emitApkProgress(100, "Installer opened! Tap Update/Install to upgrade directly.", true, true);
+                    } catch (Exception ex1) {
+                        try {
+                            android.content.Intent fallback = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                            fallback.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                            fallback.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                            context.startActivity(fallback);
+                            emitApkProgress(100, "Installer opened! Tap Install to complete upgrade.", true, true);
+                        } catch (Exception ex2) {
+                            emitApkProgress(0, "Installer launch failed: " + ex2.getMessage(), true, false);
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                emitApkProgress(0, "APK download error: " + e.getMessage(), true, false);
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
     }
 
     private String escapeJson(String s) {

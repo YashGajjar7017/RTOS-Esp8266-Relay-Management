@@ -319,6 +319,7 @@ const App = (() => {
     loadSavedSettings();
     loadCustomUsers();
     setupEventListeners();
+    if (typeof loadAppBuildBadge === 'function') loadAppBuildBadge();
     bindNativeLocalWifi(state.connectionMode === 'local');
     syncNtfyTopicToNative();
 
@@ -2067,10 +2068,18 @@ const App = (() => {
         if (p.rtrSec !== undefined) state.system.routerRetryInSec = parseInt(p.rtrSec, 10) || 0;
         if (p.txLvl !== undefined) state.system.wifiRangeLevel = Math.max(1, Math.min(10, parseInt(p.txLvl, 10) || 2));
         if (p.txDbm !== undefined) state.system.wifiTxPowerDbm = parseFloat(p.txDbm);
+        if (p.tLock !== undefined && parseInt(p.tLock, 10) > 0) {
+          state.system.totalLockoutSec = parseInt(p.tLock, 10);
+        }
+        if (p.sNote) {
+          state.system.scheduleNote = String(p.sNote);
+        }
         state.system.lockoutActive = (state.system.mode === 'LOCKOUT');
         state.system.touchActive = (state.system.mode === 'IDLE');
-        if (state.system.mode === 'LOCKOUT' && state.system.lockoutRemainingSec <= 0 && state.system.sundayScheduleEnabled && state.system.timeSynced) {
-          state.system.lockoutRemainingSec = getNextSundayCountdownSec();
+        if (state.system.mode === 'LOCKOUT' && state.system.lockoutRemainingSec <= 0) {
+          state.system.lockoutRemainingSec = (state.system.sundayScheduleEnabled && state.system.timeSynced)
+            ? getNextSundayCountdownSec()
+            : (state.system.totalLockoutSec || Math.round((state.config.lockoutDays || 7) * 86400));
         }
         if (state.system.timeSynced && (!state.system.scheduleNote || String(state.system.scheduleNote).includes('Waiting'))) {
           const bankSecP = parseInt(state.system.powerBankRemainingSec || 0, 10) || 0;
@@ -2106,6 +2115,7 @@ const App = (() => {
           r0.onRemainingSec = state.system.onRemainingSec;
           r0.totalOnSec = state.system.totalOnSec;
           r0.lockoutRemainingSec = state.system.lockoutRemainingSec;
+          r0.totalLockoutSec = state.system.totalLockoutSec;
         }
         updateUI();
         // Priority 1 = Wi-Fi Router NTP; if ESP has no internet Wi-Fi, push Phone Time ONCE when app starts (Req 3 & 8)
@@ -2119,10 +2129,12 @@ const App = (() => {
           state._forceNextSnap = true;
           fetchLocalEspStatus();
         }
+        return true;
       }
     } catch (e) {
       clearTimeout(tid);
     }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -2462,6 +2474,7 @@ const App = (() => {
 
   async function fetchLocalEspStatus() {
     if (state.connectionMode !== 'local') return;
+    bindNativeLocalWifi(true);
     const nowMs = Date.now();
     if (state._isFetchingLocal && (nowMs - (state._fetchingLocalAt || 0)) > 5500) {
       state._isFetchingLocal = false;
@@ -2512,6 +2525,12 @@ const App = (() => {
       state.pingMs = rtt;
 
       if (!data) {
+        // Fallback to compact /api/ping (~600B) so AP connect ALWAYS unlocks live countdown timers cleanly!
+        const pingRecovered = await tryFastPingRecovery();
+        if (pingRecovered) {
+          state._lastFullStatusAt = 0;
+          return;
+        }
         handleConnectionFailure(lastErr || new Error('Unreachable'), 'Local AP');
         logCloudEvent('ERR', `Local AP error (${candidates.join(' / ')}): ${lastErr ? lastErr.message : 'Timeout'} (${rtt}ms)`);
         return;
@@ -8191,6 +8210,86 @@ const App = (() => {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // NATIVE ANDROID SELF-UPDATER & INSTANT AP WIFI HOOKS
+  // ---------------------------------------------------------------------------
+  function loadAppBuildBadge() {
+    const badge = document.getElementById('appBuildVersionBadge');
+    if (!badge) return;
+    try {
+      if (window.AndroidNative && typeof window.AndroidNative.getAppVersionInfo === 'function') {
+        const info = JSON.parse(window.AndroidNative.getAppVersionInfo() || '{}');
+        badge.textContent = `BUILD #${info.versionCode || 6} • v${info.versionName || '4.1.6-LTS'}`;
+      }
+    } catch (e) {}
+  }
+
+  function onAppServerPresetChange(preset) {
+    const urlInput = document.getElementById('appApkUpdateUrl');
+    if (!urlInput) return;
+    if (preset === 'github') {
+      urlInput.value = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk';
+    } else if (preset === 'vercel') {
+      urlInput.value = 'https://rtos-esp-8266-relay-management.vercel.app/CyberRelay-RTOS.apk';
+    }
+  }
+
+  function onNativeApkUpdateProgress(pct, msg, done, ok) {
+    const wrap = document.getElementById('appApkProgressWrap');
+    const fill = document.getElementById('appApkProgressFill');
+    const lbl = document.getElementById('appApkProgressLabel');
+    const btn = document.getElementById('btnDirectAppUpdate');
+    if (wrap) wrap.style.display = 'block';
+    if (fill) {
+      fill.style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+      fill.style.background = ok ? 'linear-gradient(90deg, #10b981, #06b6d4)' : '#ef4444';
+    }
+    if (lbl) {
+      lbl.textContent = `${pct || 0}% • ${msg || ''}`;
+      lbl.style.color = ok ? '#34d399' : '#fca5a5';
+    }
+    if (done) {
+      if (btn) btn.disabled = false;
+      if (msg) toast(msg, ok ? 'success' : 'error');
+      bindNativeLocalWifi(state.connectionMode === 'local');
+    }
+  }
+
+  function updateAppFromServer() {
+    const urlInput = document.getElementById('appApkUpdateUrl');
+    const url = (urlInput && urlInput.value.trim()) ||
+      'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk';
+    const btn = document.getElementById('btnDirectAppUpdate');
+    if (window.AndroidNative && typeof window.AndroidNative.downloadAndInstallApk === 'function') {
+      if (typeof window.AndroidNative.canRequestPackageInstalls === 'function' && !window.AndroidNative.canRequestPackageInstalls()) {
+        toast("Please allow 'Install unknown apps' once for CyberRelay, then tap Update again.", 'warning');
+        if (typeof window.AndroidNative.openInstallPermissionSettings === 'function') {
+          window.AndroidNative.openInstallPermissionSettings();
+        }
+        return;
+      }
+      if (btn) btn.disabled = true;
+      onNativeApkUpdateProgress(2, 'Starting direct APK download from server...', false, true);
+      window.AndroidNative.downloadAndInstallApk(url);
+      return;
+    }
+    window.open(url, '_blank');
+    toast('Opening APK download URL in browser...', 'info');
+  }
+
+  function onNativeWifiChanged() {
+    if (!state.currentUser) return;
+    if (state.connectionMode === 'local') {
+      bindNativeLocalWifi(true);
+      state._forceNextSnap = true;
+      setTimeout(() => {
+        if (state.connectionMode === 'local') {
+          fetchLocalEspStatus();
+        }
+      }, 450);
+    }
+  }
+
   // Public Interface
   return {
     init,
@@ -8328,7 +8427,12 @@ const App = (() => {
     copyApSerial115200,
     sendQuickCommand,
     handleConsoleInputSubmit,
-    executeConsoleCommand
+    executeConsoleCommand,
+    onAppServerPresetChange,
+    onNativeApkUpdateProgress,
+    updateAppFromServer,
+    onNativeWifiChanged,
+    loadAppBuildBadge
   };
 })();
 

@@ -536,49 +536,53 @@ String ModbusTCPServer::getMappingJson() const {
   discrete["6_sirenActive"] = readDiscreteInput(MB_DI_SIREN_ACTIVE);
 
   JsonArray regs = doc.createNestedArray("registers");
-  struct RegMeta { uint16_t addr; const char* name; const char* unit; bool rw; };
-  static const RegMeta meta[] = {
-    { MB_REG_SYSTEM_MODE,       "SYSTEM_MODE",       "0=IDLE,1=ON,2=LOCK",   false },
-    { MB_REG_RELAY1_STATE,      "RELAY1_STATE",      "0=OFF,1=ON",           true  },
-    { MB_REG_ON_REM_HIGH,       "ON_REM_SEC_HI",     "s>>16",                false },
-    { MB_REG_ON_REM_LOW,        "ON_REM_SEC_LO",     "s&0xFFFF",             false },
-    { MB_REG_LOCK_REM_HIGH,     "LOCK_REM_SEC_HI",   "s>>16",                false },
-    { MB_REG_LOCK_REM_LOW,      "LOCK_REM_SEC_LO",   "s&0xFFFF",             false },
-    { MB_REG_VOLTAGE_DV,        "MAINS_VOLTAGE",     "0.1 V",                false },
-    { MB_REG_CURRENT_MA,        "LOAD_CURRENT",      "mA",                   false },
-    { MB_REG_WATTS_W,           "LOAD_POWER",        "W",                    false },
-    { MB_REG_SESSION_WH,        "SESSION_ENERGY",    "Wh",                   false },
-    { MB_REG_ESP_TOTAL_MWH10,   "ESP_TOTAL_WH_X100", "0.01 Wh",              false },
-    { MB_REG_ESP_CORE_MV,       "ESP_CORE_MV",       "mV",                   false },
-    { MB_REG_WIFI_RSSI_ABS,     "WIFI_RSSI_ABS",     "|dBm|",                false },
-    { MB_REG_SOFTAP_STATIONS,   "SOFTAP_STATIONS",   "count",                false },
-    { MB_REG_FREE_HEAP_DIV100,  "FREE_HEAP_100B",    "x100 B",               false },
-    { MB_REG_UPTIME_HIGH,       "UPTIME_SEC_HI",     "s>>16",                false },
-    { MB_REG_UPTIME_LOW,        "UPTIME_SEC_LO",     "s&0xFFFF",             false },
-    { MB_REG_EPOCH_HIGH,        "EPOCH_SEC_HI",      "s>>16",                false },
-    { MB_REG_EPOCH_LOW,         "EPOCH_SEC_LO",      "s&0xFFFF",             false },
-    { MB_REG_TIME_SOURCE,       "TIME_SOURCE",       "0=Wait,1=Phone,2=NTP", false },
-    { MB_REG_ON_HOURS_TENTHS,   "ON_HOURS_X10",      "0.1 h (1..480)",       true  },
-    { MB_REG_LOCKOUT_DAYS_HUND, "LOCK_DAYS_X100",    "0.01 d (1..3000)",     true  },
-    { MB_REG_TOTAL_CYCLES,      "TOTAL_CYCLES",      "count",                false },
-    { MB_REG_WDT_FEEDS_LOW,     "WDT_FEEDS_LO",      "count",                false },
-    { MB_REG_EXTRA_REM_MIN,     "EXTRA_BANK_MIN",    "min",                  false },
-    { MB_REG_RESTART_CMD,       "ESP_RESTART_CMD",   "1 / 0x55AA = Reboot",  true  },
-    { MB_REG_SHUTDOWN_CMD,      "ESP_SHUTDOWN_CMD",  "1 / 0xDEAD = Sleep",   true  },
-    { MB_REG_EXTRA_TIME_MIN,    "GRANT_EXTRA_MIN",   "1..720 min",           true  },
-    { MB_REG_RELAY_MASK,        "RELAYS_1_4_MASK",   "bit0..3 (0..15)",      true  },
-    { MB_REG_AUTO_SCHED_HM,     "AUTO_SCHED_HHMM",   "HHMM (e.g. 2230)",     true  },
-    { MB_REG_BUZZER_TEST,       "BUZZER_TEST",       "1=ACK,2=OK,3=Fail,4=Mute", true },
-    { MB_REG_SYS_CTRL,          "WHOLE_ESP_CTRL",    "1=WiFi,2=MQTT,3=Save,4=AllOff,6=Rst,7=Off", true },
-    { MB_REG_WIFI_RANGE,        "WIFI_RANGE_LVL",    "1..10 (1=Micro Area)", true }
+  struct RegMeta { uint16_t addr; char name[18]; char unit[44]; uint8_t rw; };
+  static const RegMeta meta[] PROGMEM = {
+    { MB_REG_SYSTEM_MODE,       "SYSTEM_MODE",       "0=IDLE,1=ON,2=LOCK",   0 },
+    { MB_REG_RELAY1_STATE,      "RELAY1_STATE",      "0=OFF,1=ON",           1 },
+    { MB_REG_ON_REM_HIGH,       "ON_REM_SEC_HI",     "s>>16",                0 },
+    { MB_REG_ON_REM_LOW,        "ON_REM_SEC_LO",     "s&0xFFFF",             0 },
+    { MB_REG_LOCK_REM_HIGH,     "LOCK_REM_SEC_HI",   "s>>16",                0 },
+    { MB_REG_LOCK_REM_LOW,      "LOCK_REM_SEC_LO",   "s&0xFFFF",             0 },
+    { MB_REG_VOLTAGE_DV,        "MAINS_VOLTAGE",     "0.1 V",                0 },
+    { MB_REG_CURRENT_MA,        "LOAD_CURRENT",      "mA",                   0 },
+    { MB_REG_WATTS_W,           "LOAD_POWER",        "W",                    0 },
+    { MB_REG_SESSION_WH,        "SESSION_ENERGY",    "Wh",                   0 },
+    { MB_REG_ESP_TOTAL_MWH10,   "ESP_TOTAL_WH_X100", "0.01 Wh",              0 },
+    { MB_REG_ESP_CORE_MV,       "ESP_CORE_MV",       "mV",                   0 },
+    { MB_REG_WIFI_RSSI_ABS,     "WIFI_RSSI_ABS",     "|dBm|",                0 },
+    { MB_REG_SOFTAP_STATIONS,   "SOFTAP_STATIONS",   "count",                0 },
+    { MB_REG_FREE_HEAP_DIV100,  "FREE_HEAP_100B",    "x100 B",               0 },
+    { MB_REG_UPTIME_HIGH,       "UPTIME_SEC_HI",     "s>>16",                0 },
+    { MB_REG_UPTIME_LOW,        "UPTIME_SEC_LO",     "s&0xFFFF",             0 },
+    { MB_REG_EPOCH_HIGH,        "EPOCH_SEC_HI",      "s>>16",                0 },
+    { MB_REG_EPOCH_LOW,         "EPOCH_SEC_LO",      "s&0xFFFF",             0 },
+    { MB_REG_TIME_SOURCE,       "TIME_SOURCE",       "0=Wait,1=Phone,2=NTP", 0 },
+    { MB_REG_ON_HOURS_TENTHS,   "ON_HOURS_X10",      "0.1 h (1..480)",       1 },
+    { MB_REG_LOCKOUT_DAYS_HUND, "LOCK_DAYS_X100",    "0.01 d (1..3000)",     1 },
+    { MB_REG_TOTAL_CYCLES,      "TOTAL_CYCLES",      "count",                0 },
+    { MB_REG_WDT_FEEDS_LOW,     "WDT_FEEDS_LO",      "count",                0 },
+    { MB_REG_EXTRA_REM_MIN,     "EXTRA_BANK_MIN",    "min",                  0 },
+    { MB_REG_RESTART_CMD,       "ESP_RESTART_CMD",   "1 / 0x55AA = Reboot",  1 },
+    { MB_REG_SHUTDOWN_CMD,      "ESP_SHUTDOWN_CMD",  "1 / 0xDEAD = Sleep",   1 },
+    { MB_REG_EXTRA_TIME_MIN,    "GRANT_EXTRA_MIN",   "1..720 min",           1 },
+    { MB_REG_RELAY_MASK,        "RELAYS_1_4_MASK",   "bit0..3 (0..15)",      1 },
+    { MB_REG_AUTO_SCHED_HM,     "AUTO_SCHED_HHMM",   "HHMM (e.g. 2230)",     1 },
+    { MB_REG_BUZZER_TEST,       "BUZZER_TEST",       "1=ACK,2=OK,3=Fail,4=Mute", 1 },
+    { MB_REG_SYS_CTRL,          "WHOLE_ESP_CTRL",    "1=WiFi,2=MQTT,3=Save,4=AllOff,6=Rst,7=Off", 1 },
+    { MB_REG_WIFI_RANGE,        "WIFI_RANGE_LVL",    "1..10 (1=Micro Area)", 1 }
   };
   for (size_t i = 0; i < sizeof(meta) / sizeof(meta[0]); i++) {
+    uint16_t addr = pgm_read_word(&meta[i].addr);
+    char nBuf[20]; char uBuf[46];
+    strncpy_P(nBuf, meta[i].name, sizeof(nBuf) - 1); nBuf[sizeof(nBuf) - 1] = '\0';
+    strncpy_P(uBuf, meta[i].unit, sizeof(uBuf) - 1); uBuf[sizeof(uBuf) - 1] = '\0';
     JsonObject r = regs.createNestedObject();
-    r["addr"] = meta[i].addr;
-    r["name"] = meta[i].name;
-    r["val"] = readRegister(meta[i].addr);
-    r["unit"] = meta[i].unit;
-    r["rw"] = meta[i].rw;
+    r["addr"] = addr;
+    r["name"] = nBuf;
+    r["val"] = readRegister(addr);
+    r["unit"] = uBuf;
+    r["rw"] = (pgm_read_byte(&meta[i].rw) != 0);
   }
 
   String out;

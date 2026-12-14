@@ -46,7 +46,7 @@ struct MonthlyAnalytics {
   float espWattSecAcc;        // Sub-hour Watt-seconds accumulator
 };
 
-#define MAX_EXTRA_TIME_LOGS 8
+#define MAX_EXTRA_TIME_LOGS 6
 
 struct ExtraTimeLogEntry {
   uint32_t epoch;
@@ -57,7 +57,7 @@ struct ExtraTimeLogEntry {
   char monthYear[20];
 };
 
-#define MAX_CALENDAR_DAYS 14
+#define MAX_CALENDAR_DAYS 10
 struct DailyCalendarEntry {
   char dateStr[12];    // "YYYY-MM-DD"
   uint32_t runSeconds; // Total energized seconds on this date

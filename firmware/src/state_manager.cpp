@@ -5,7 +5,7 @@
 #include <LittleFS.h>
 #include <time.h>
 
-static const size_t AV_SERIAL_RING_SIZE = 1280;
+static const size_t AV_SERIAL_RING_SIZE = 768;
 static char s_serialRing[AV_SERIAL_RING_SIZE];
 static size_t s_serialHead = 0;
 static bool s_serialWrapped = false;
@@ -510,6 +510,10 @@ void StateManager::begin() {
       #endif
       if (_relays[i].mode == MODE_RELAY_ON && _relays[i].onRemainingSec == 0) {
         transitionRelayTo(i, MODE_LOCKOUT);
+      } else if (_relays[i].mode == MODE_LOCKOUT && _relays[i].lockoutRemainingSec == 0) {
+        _relays[i].totalLockoutSec = (uint32_t)(_relays[i].lockoutDays * 86400.0f);
+        if (_relays[i].totalLockoutSec < 60UL) _relays[i].totalLockoutSec = 7UL * 86400UL;
+        _relays[i].lockoutRemainingSec = _relays[i].totalLockoutSec;
       } else if (_relays[i].mode == MODE_IDLE) {
         _relays[i].onRemainingSec = 0;
         _relays[i].lockoutRemainingSec = 0;
@@ -1498,10 +1502,31 @@ void StateManager::tickOneSecond() {
     uint32_t weekSunStart = (uint32_t)_currentEpoch - secIntoToday - (uint32_t)(tmVal.tm_wday * 86400UL);
     if (_sundayWindowEpoch == 0 || weekSunStart > _sundayWindowEpoch + 3600UL) {
       _sundayWindowEpoch = weekSunStart;
-      _sundayChargedSec = 0;
-      _weeklyExtraUsedSec = 0;
-      _weeklyExtraMinutes = 0;
-      _sundayPendingExt = false;
+      // Reconstruct current week usage from persistent DailyCalendar entries (>= this Sunday's YYYY-MM-DD)
+      // so e.g. Monday 41m logged earlier always yields 7h - 41m = 6h 19m Bank Left cleanly!
+      char sunYmd[12];
+      formatLocalYmd(weekSunStart, _tzOffsetSec, sunYmd, sizeof(sunYmd));
+      uint32_t calWeekSec = 0;
+      uint32_t calWeekOver = 0;
+      int calCnt = storageDB.getCalendarCount();
+      for (int c = 0; c < calCnt; c++) {
+        const DailyCalendarEntry* ce = storageDB.getCalendarEntry(c);
+        if (ce && sunYmd[0] == '2' && strcmp(ce->dateStr, sunYmd) >= 0) {
+          calWeekSec += ce->runSeconds;
+          calWeekOver += ce->overSec;
+        }
+      }
+      _sundayChargedSec = calWeekSec;
+      _weeklyExtraUsedSec = calWeekOver;
+      _weeklyExtraMinutes = (_weeklyExtraUsedSec + 30UL) / 60UL;
+      _sundayPendingExt = (_sundayChargedSec > getWeeklyQuotaSec());
+      _telemetryDirty = true;
+    } else {
+      // Ensure weekly counter never lags behind today's recorded calendar seconds
+      uint32_t todaySec = getTodayChargedSec();
+      if (todaySec > _sundayChargedSec) {
+        _sundayChargedSec = todaySec;
+      }
     }
     if (_relays[0].mode == MODE_RELAY_ON && _relays[0].relayActive) {
       _sundayChargedSec++;
@@ -1574,12 +1599,8 @@ void StateManager::tickOneSecond() {
     }
   }
 
-  // Refresh RTOS telemetry every 3 seconds (keeps SoftAP responsive alongside live Cloud MQTT)
-  if ((_uptimeSeconds % 3) == 0) {
-    _telemetryDirty = true;
-  }
-
-  if (millis() - _lastPersistMillis >= PERSIST_INTERVAL_MS) {
+  if ((millis() - _lastPersistMillis >= PERSIST_INTERVAL_MS) &&
+      ((_relayCount > 0 && _relays[0].mode == MODE_RELAY_ON) || _persistPending)) {
     _lastPersistMillis = millis();
     _persistPending = false;
     persistAllRelays();
@@ -1911,7 +1932,7 @@ void StateManager::markPersistPending() {
 }
 
 void StateManager::persistAllRelays() {
-  DynamicJsonDocument doc(2048);
+  DynamicJsonDocument doc(768);
   JsonArray arr = doc.createNestedArray("relays");
 
   for (int i = 0; i < _relayCount; i++) {
@@ -2415,8 +2436,8 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   return output;
 }
 
-String StateManager::getCloudStatusJson() {
-  DynamicJsonDocument doc(1792);
+String StateManager::getCloudStatusJson(bool includeUsers) {
+  DynamicJsonDocument doc(includeUsers ? 1536 : 1280);
 
   doc["mode"] = getRelayModeString(1);
   doc["lockdownEnabled"] = (bool)ENABLE_LOCKDOWN_COOLDOWN;
@@ -2581,21 +2602,23 @@ String StateManager::getCloudStatusJson() {
   ackObj["staSsid"] = wcStatus.staSsid;
   ackObj["staIp"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
 
-  JsonArray usersArr = doc.createNestedArray("users");
-  int uCount = storageDB.getUserCount();
-  if (uCount > 4) uCount = 4;
-  for (int i = 0; i < uCount; i++) {
-    UserRecord u;
-    if (storageDB.getUser(i, u)) {
-      JsonObject uObj = usersArr.createNestedObject();
-      uObj["username"] = u.username;
-      uObj["role"] = u.role;
-      uObj["status"] = u.status;
+  if (includeUsers) {
+    JsonArray usersArr = doc.createNestedArray("users");
+    int uCount = storageDB.getUserCount();
+    if (uCount > 4) uCount = 4;
+    for (int i = 0; i < uCount; i++) {
+      UserRecord u;
+      if (storageDB.getUser(i, u)) {
+        JsonObject uObj = usersArr.createNestedObject();
+        uObj["username"] = u.username;
+        uObj["role"] = u.role;
+        uObj["status"] = u.status;
+      }
     }
   }
 
   String output;
-  output.reserve(1350);
+  output.reserve(includeUsers ? 1200 : 960);
   serializeJson(doc, output);
   return output;
 }

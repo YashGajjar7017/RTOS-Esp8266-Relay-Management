@@ -129,6 +129,14 @@ bool CloudClient::connectMqtt() {
 
   String cmdTopic = String(MQTT_TOPIC_PREFIX) + "/cmd";
   mqttSubscribe(cmdTopic.c_str());
+  _tcp.flush();
+  // Drain immediate SUBACK if already arriving so keepalive RX clock starts verified
+  unsigned long subWait = millis();
+  while (_tcp.available() == 0 && (millis() - subWait) < 80) {
+    webServerAPI.handleClient();
+    delay(2);
+  }
+  handleIncoming();
 
   Serial.printf("[CLOUD-MQTT] Connected & subscribed on %s!\n", broker);
   stateManager.addSystemLog("MQTT_OK", (String("Worldwide Cloud ONLINE (") + broker + ")").c_str());
@@ -220,18 +228,19 @@ void CloudClient::sendPingReq() {
 
 void CloudClient::publishTelemetryNow() {
   if (!_mqttConnected || !_tcp.connected()) return;
-  if (ESP.getFreeHeap() < 4800) return;
-  // Use ultra-lean <1.3 KB Cloud JSON (Serial/Syslogs stay Local AP only, minimal heap churn!)
-  String json = stateManager.getCloudStatusJson();
+  if (ESP.getFreeHeap() < 5200) return;
+  bool dirty = stateManager.hasTelemetryDirty();
+  // Compact <1.0 KB Cloud JSON (dirty/command packets retain + include users; 6s heartbeats run lean non-retained)
+  String json = stateManager.getCloudStatusJson(dirty);
   if (json.length() == 0) return;
   String topic = String(MQTT_TOPIC_PREFIX) + "/telemetry";
-  if (!mqttPublish(topic.c_str(), json, true)) {
+  if (!mqttPublish(topic.c_str(), json, dirty)) {
     Serial.println(F("[CLOUD-MQTT] Telemetry publish failed -> Resetting socket for clean reconnect"));
     _mqttConnected = false;
     _tcp.stop();
     return;
   }
-  stateManager.clearTelemetryDirty();
+  if (dirty) stateManager.clearTelemetryDirty();
 }
 
 void CloudClient::sendNtfyPushAlert(const char* msg) {
@@ -265,13 +274,14 @@ void CloudClient::probeVercelToken() {
     return;
   }
   // Protect ESP8266 heap from HTTPClient allocations while SoftAP / MQTT bursts are active
-  if (ESP.getFreeHeap() < 10500) {
+  if (ESP.getFreeHeap() < 11500) {
     return;
   }
   String tok = String("av_") + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);
   WiFiClient client;
   HTTPClient http;
-  http.setTimeout(1800);
+  http.setReuse(false);
+  http.setTimeout(1500);
   String url = String("http://") + VERCEL_SERVER_HOST + "/api/heartbeat?token=" + tok +
                "&device=" + DEVICE_NAME + "&rssi=" + String(WiFi.RSSI()) + "&up=" + String(stateManager.getUptime());
   int code = -1;
@@ -654,16 +664,16 @@ void CloudClient::update() {
   // Receive real-time cloud commands / PINGRESP
   handleIncoming();
 
-  // Half-open TCP / silent broker disconnect watchdog (>42s without any RX packet -> force clean reconnect!)
-  if (_mqttConnected && (now - _lastRxMs >= 42000UL)) {
-    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (42s) -> Reconnecting to broker..."));
+  // Half-open TCP / silent broker disconnect watchdog (>36s without any RX packet -> force clean reconnect!)
+  if (_mqttConnected && (now - _lastRxMs >= 36000UL)) {
+    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (36s) -> Reconnecting to broker..."));
     _mqttConnected = false;
     _tcp.stop();
     return;
   }
 
-  // Keepalive ping every 15 seconds (well inside 60s broker keepalive)
-  if (now - _lastPingMs >= 15000UL) {
+  // Keepalive ping every 10 seconds (generous margin inside 60s broker keepalive & 36s RX watchdog)
+  if (now - _lastPingMs >= 10000UL) {
     _lastPingMs = now;
     sendPingReq();
   }

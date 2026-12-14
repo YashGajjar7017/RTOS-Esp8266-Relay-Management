@@ -36,7 +36,7 @@ struct SystemLogEntry {
   char msg[64];
 };
 
-#define MAX_SYSTEM_LOGS 12
+#define MAX_SYSTEM_LOGS 8
 
 class StateManager {
 public:
@@ -177,6 +177,7 @@ public:
   float getOnHours() const { return _relays[0].onHours; }
   float getLockoutDays() const { return _relays[0].lockoutDays; }
   uint32_t getUptime() const { return _uptimeSeconds; }
+  const char* getScheduleNote() const { return _scheduleNote; }
 
   // Live RTOS Power & Energy Snapshot (shared by /api/status, /api/ping, and MQTT telemetry)
   struct LivePowerSnapshot {
@@ -197,9 +198,9 @@ public:
   };
   LivePowerSnapshot getLivePowerSnapshot() const;
 
-  // JSON summary for API and Cloud (getCloudStatusJson keeps MQTT packet < 1.3 KB & avoids ESP heap exhaustion)
+  // JSON summary for API and Cloud (getCloudStatusJson keeps MQTT packet < 1 KB & minimizes ESP heap churn)
   String getStatusJson(const char* currentUsername = nullptr, const char* userRole = nullptr, bool includeLogs = true);
-  String getCloudStatusJson();
+  String getCloudStatusJson(bool includeUsers = true);
 
 private:
   RelayChannel _relays[MAX_RELAYS];

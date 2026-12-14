@@ -1,7 +1,9 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
-#include <ArduinoOTA.h>
 #include "config.h"
+#if ENABLE_OTA_SERVER
+#include <ArduinoOTA.h>
+#endif
 #include "storage_db.h"
 #include "state_manager.h"
 #include "web_server_api.h"

@@ -1824,6 +1824,51 @@
             </div>
           </div>
 
+          <!-- Direct Android APK In-App Self-Updater Card (Download & Extract Directly Without Sharing) -->
+          <div class="grid-card glass-card" style="margin-top: 20px;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="eyebrow">IN-APP ANDROID SELF-UPDATER (NO APK SHARING REQUIRED)</span>
+                <h2>📱 Update App Directly from Server</h2>
+                <p class="card-subtext">Download the signed <code>.apk</code> directly from GitHub or Vercel Server and launch Android's package installer automatically.</p>
+              </div>
+              <span class="state-badge badge-active" id="appBuildVersionBadge">BUILD #6 • v4.1.6-LTS</span>
+            </div>
+
+            <div class="config-controls" style="margin-top: 10px;">
+              <div class="settings-two-col" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin-bottom:10px;">
+                <div>
+                  <label for="appApkServerPreset" style="font-size:0.74rem; color:var(--text-muted); display:block; margin-bottom:4px;">Update Server Source</label>
+                  <select id="appApkServerPreset" class="custom-select" onchange="App.onAppServerPresetChange(this.value)">
+                    <option value="github">GitHub Release Server (Official LTS)</option>
+                    <option value="vercel">Vercel Cloud Server</option>
+                    <option value="custom">Custom HTTP/HTTPS Server</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="appApkUpdateUrl" style="font-size:0.74rem; color:var(--text-muted); display:block; margin-bottom:4px;">Direct APK Package URL</label>
+                  <input type="url" id="appApkUpdateUrl" class="dl-input"
+                    value="https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk"
+                    placeholder="https://.../CyberRelay-RTOS.apk"
+                    style="width:100%; padding:9px 11px; border-radius:10px; background:rgba(15,23,42,0.55); border:1px solid rgba(148,163,184,0.28); color:var(--text-primary); font-size:0.76rem;">
+                </div>
+              </div>
+
+              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                <button type="button" id="btnDirectAppUpdate" class="glass-button btn-green-start" onclick="App.updateAppFromServer()">
+                  <span>⬇️ Download &amp; Install APK Update Directly</span>
+                </button>
+              </div>
+
+              <div id="appApkProgressWrap" class="ota-progress-wrap" style="display:none; margin-top:10px;">
+                <div class="ota-progress-track">
+                  <div id="appApkProgressFill" class="ota-progress-fill" style="width:0%;"></div>
+                </div>
+                <div id="appApkProgressLabel" style="font-size:0.74rem; color:#34d399; margin-top:4px; font-family:var(--font-mono);">0% • Ready</div>
+              </div>
+            </div>
+          </div>
+
           <!-- Wireless OTA Firmware Update & Acoustic Chime Feedback Card -->
           <div class="grid-card glass-card" style="margin-top: 20px;">
             <div class="card-header">

@@ -72,7 +72,7 @@
 #define TIME_WIFI_PRIORITY_SEC    10       // Priority 1: allow Wi-Fi NTP 10s before falling back to Phone AP time
 
 #define SIREN_DURATION_MS         10000    // 10 seconds alarm if disabled D2 touch pressed in lockdown
-#define PERSIST_INTERVAL_MS       30000    // Commit state to Flash every 30s
+#define PERSIST_INTERVAL_MS       120000   // Background Flash checkpoint every 2 min (state changes still save on demand)
 
 // -------------------------------------------------------------------------
 // 3. WI-FI ACCESS POINT & INTERNET STATION CONFIGURATION
@@ -165,7 +165,7 @@
 #define MQTT_BROKER_FALLBACK      "broker.hivemq.com"
 #define MQTT_BROKER_PORT          1883
 #define MQTT_TOPIC_PREFIX         "cyberrelay/yash_gajjar_8266"
-#define MQTT_SYNC_INTERVAL_MS     3000
+#define MQTT_SYNC_INTERVAL_MS     6000     // Smooth 6s non-retained background telemetry (dirty changes push immediately!)
 
 // Vercel Watchdog Connectivity Token Echo + 1-Hour Router Recovery
 #define VERCEL_SERVER_HOST        "rtos-esp-8266-relay-management.vercel.app"
@@ -200,7 +200,7 @@
 #define USER3_PASS                "Guest@123"
 #define USER3_ROLE                "guest_analytics"
 
-#define MAX_USERS                 8
+#define MAX_USERS                 6
 #define INCODE_MASTER_OTP         "170826" // Built-in in-code Admin / Offline verification OTP
 #define INCODE_OPERATOR_OTP       "202607" // Built-in in-code Operator fallback OTP
 #define FIRMWARE_VERSION          "4.1.0-LTS"

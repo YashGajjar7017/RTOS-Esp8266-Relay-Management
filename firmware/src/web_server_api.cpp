@@ -180,7 +180,7 @@ void WebServerAPI::setupRoutes() {
   // Fast Performance Ping & Live RTOS Power/Timer route (compact JSON for 0-stall 4s sync)
   _server.on("/api/ping", HTTP_GET, [this]() {
     StateManager::LivePowerSnapshot snap = stateManager.getLivePowerSnapshot();
-    StaticJsonDocument<512> p;
+    StaticJsonDocument<640> p;
     p["pong"] = true;
     p["rssi"] = WiFi.RSSI();
     p["softApStations"] = WiFi.softAPgetStationNum();
@@ -192,6 +192,8 @@ void WebServerAPI::setupRoutes() {
     p["timeSynced"] = stateManager.isTimeSynced();
     p["onRemainingSec"] = stateManager.getOnRemainingSec();
     p["lockoutRemainingSec"] = stateManager.getLockoutRemainingSec();
+    p["tLock"] = stateManager.getTotalLockoutSec();
+    p["sNote"] = stateManager.getScheduleNote();
     p["extraTimeRemainingSec"] = stateManager.getExtraTimeRemainingSec();
     p["currentEpoch"] = stateManager.getCurrentEpoch();
     p["currentDateStr"] = stateManager.getCurrentDateStr();
@@ -224,7 +226,7 @@ void WebServerAPI::setupRoutes() {
     p["netFault"] = cloudClient.hasConnectivityIssue();
     p["rtrSec"] = cloudClient.getNextRouterRecoverySec();
     String out;
-    out.reserve(620);
+    out.reserve(720);
     serializeJson(p, out);
     sendJsonResponse(200, out);
   });

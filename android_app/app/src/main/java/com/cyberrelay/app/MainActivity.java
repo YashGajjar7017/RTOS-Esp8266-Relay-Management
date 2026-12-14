@@ -129,9 +129,14 @@ public class MainActivity extends Activity {
         // Hardware acceleration for 60-120fps butter-smooth rendering
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
-        // Register Native Android Bridge
-        WebAppInterface nativeBridge = new WebAppInterface(this);
+        // Register Native Android Bridge & live SoftAP Wi-Fi rebind listener
+        WebAppInterface nativeBridge = new WebAppInterface(this, webView);
         webView.addJavascriptInterface(nativeBridge, "AndroidNative");
+        CyberNetHelper.setWifiChangeListener(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.App && App.onNativeWifiChanged && App.onNativeWifiChanged();", null);
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override

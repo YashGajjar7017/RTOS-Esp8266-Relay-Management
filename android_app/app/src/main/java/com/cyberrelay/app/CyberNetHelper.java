@@ -25,6 +25,11 @@ public final class CyberNetHelper {
     private static volatile Network liveInternetNetwork = null;
     private static volatile boolean callbackRegistered = false;
     private static volatile boolean wantLocalWifiBound = false;
+    private static volatile Runnable wifiChangeListener = null;
+
+    public static void setWifiChangeListener(Runnable listener) {
+        wifiChangeListener = listener;
+    }
 
     private CyberNetHelper() {}
 
@@ -67,6 +72,16 @@ public final class CyberNetHelper {
                     if (wantLocalWifiBound) {
                         applyProcessBind(cm, network);
                     }
+                    if (wifiChangeListener != null) runMain(wifiChangeListener);
+                }
+
+                @Override
+                public void onLinkPropertiesChanged(Network network, android.net.LinkProperties linkProperties) {
+                    liveWifiNetwork = network;
+                    if (wantLocalWifiBound) {
+                        applyProcessBind(cm, network);
+                    }
+                    if (wifiChangeListener != null) runMain(wifiChangeListener);
                 }
 
                 @Override
