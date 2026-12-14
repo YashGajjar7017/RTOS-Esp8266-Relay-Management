@@ -92,10 +92,10 @@ void setup() {
   WifiCredentials wifiCreds;
   storageDB.loadWifiCreds(wifiCreds);
   WiFi.mode(WIFI_AP_STA);
-  // Disable SDK background STA auto-reconnect storms so Local SoftAP never drops channels when router is off;
-  // CloudClient runs a clean 1-hour connectivity check & router re-association instead.
-  WiFi.setAutoReconnect(false);
-  stateManager.applyWifiTxPower();
+  // Keep SDK auto-reconnect active so home router association survives transient drops;
+  // CloudClient only pauses STA sweeps during prolonged router outages when a SoftAP client is active.
+  WiFi.setAutoReconnect(true);
+  WiFi.setOutputPower(18.5f); // Safe association TX power so router handshake succeeds regardless of Range setting
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
   WiFi.softAPConfig(
     IPAddress(192, 168, 4, 1),

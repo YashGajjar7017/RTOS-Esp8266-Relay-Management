@@ -745,9 +745,9 @@ void StateManager::recordAuthorActivity(const char* author, bool isTrigger) {
 }
 
 float StateManager::wifiRangeLevelToDbm(uint8_t level) {
-  // RF power scale (7.5 - 20.5 dBm) shrinks SoftAP broadcast radius without dropping the router STA modem channel
+  // Router-safe RF power scale (13.5 - 20.5 dBm): shrinks SoftAP area without starving STA router TCP/MQTT
   static const float kDbmTable[11] = {
-    7.5f, 7.5f, 9.0f, 10.5f, 12.0f, 13.5f, 15.0f, 16.5f, 18.0f, 19.5f, 20.5f
+    13.5f, 13.5f, 14.5f, 15.5f, 16.5f, 17.5f, 18.2f, 19.0f, 19.8f, 20.5f, 20.5f
   };
   if (level < WIFI_RANGE_MIN_LEVEL) level = WIFI_RANGE_MIN_LEVEL;
   if (level > WIFI_RANGE_MAX_LEVEL) level = WIFI_RANGE_MAX_LEVEL;
@@ -756,7 +756,11 @@ float StateManager::wifiRangeLevelToDbm(uint8_t level) {
 
 void StateManager::applyWifiTxPower() const {
   if (WiFi.getMode() != WIFI_OFF) {
-    WiFi.setOutputPower(getWifiTxPowerDbm());
+    float dbm = getWifiTxPowerDbm();
+    if (WiFi.status() != WL_CONNECTED && dbm < 17.5f) {
+      dbm = 17.5f; // Ensure reliable router handshake before stepping down TX power
+    }
+    WiFi.setOutputPower(dbm);
   }
 }
 

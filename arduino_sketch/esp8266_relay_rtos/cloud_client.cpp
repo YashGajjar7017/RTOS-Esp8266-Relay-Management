@@ -16,7 +16,7 @@ CloudClient::CloudClient() :
   _vercelFailCount(0),
   _connectivityIssue(false),
   _staPaused(false),
-  _staAttemptEndMs(22000UL),
+  _staAttemptEndMs(90000UL),
   _lastConnectAttemptMs(0),
   _lastPublishMs(0),
   _lastPingMs(0),
@@ -284,25 +284,20 @@ void CloudClient::probeVercelToken() {
   HTTPClient http;
   http.setReuse(false);
   http.setTimeout(1500);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   String url = String(F("http://")) + F(VERCEL_SERVER_HOST) + F("/api/heartbeat?token=") + tok +
                F("&device=") + DEVICE_NAME + F("&rssi=") + String(WiFi.RSSI()) + F("&up=") + String(stateManager.getUptime());
   int code = -1;
   bool tokenEchoed = false;
   if (http.begin(client, url)) {
-    http.addHeader(F("Content-Type"), F("application/json"));
     http.addHeader(F("X-CyberRelay-Token"), tok);
-    String body = String(F("{\"token\":\"")) + tok + F("\",\"deviceId\":\"") + DEVICE_NAME +
-                  F("\",\"rssi\":") + WiFi.RSSI() + F(",\"uptimeSec\":") + stateManager.getUptime() +
-                  F(",\"source\":\"ESP8266_GATEWAY\"}");
-    code = http.POST(body);
+    code = http.GET();
     if (code == 200) {
       String resp = http.getString();
       tokenEchoed = (resp.indexOf(tok) >= 0);
     }
     http.end();
   }
-  // Accept 200/201/204 (direct/gateway JSON echo) or 301/302/307/308 (HTTPS redirect edge reachable, 0 KB BearSSL overhead)
+  // Accept 200/201/204 (HTTP gateway JSON echo) or 301/302/307/308 (Vercel HTTPS redirect edge reachable, 0 KB BearSSL overhead)
   if (code == 200 || code == 201 || code == 204 || code == 301 || code == 302 || code == 307 || code == 308) {
     if (_connectivityIssue || _vercelFailCount > 0) {
       stateManager.addSystemLog("VERCEL_OK", tokenEchoed ? "Vercel Gateway Token Echoed -> Online" : "Vercel Connectivity Verified -> Internet Online");
@@ -633,19 +628,35 @@ void CloudClient::update() {
 
   unsigned long now = millis();
 
-  // Check if configured STA router is offline; pause aggressive scanning so Local SoftAP stays rock-solid,
-  // and only re-attempt router association once every 1 hour (ROUTER_RECONNECT_INTERVAL_MS = 3600000ms).
+  // When router STA is disconnected:
+  // - Never choke initial association or normal auto-reconnect when no AP client is browsing.
+  // - Only pause STA background channel scans if a SoftAP phone is connected AND STA failed for >90s,
+  //   then re-check router connectivity cleanly every 1 hour (ROUTER_RECONNECT_INTERVAL_MS = 3600000ms).
   if (WiFi.status() != WL_CONNECTED) {
     _mqttConnected = false;
     if (!_connectivityIssue) {
       _connectivityIssue = true;
+      _staAttemptEndMs = now + 90000UL;
       if (_lastRouterRetryMs == 0) _lastRouterRetryMs = now;
     }
-    bool inConnectWindow = (_staAttemptEndMs != 0 && (long)(_staAttemptEndMs - now) > 0);
-    if (!inConnectWindow && !_staPaused) {
+    bool apClientActive = (WiFi.softAPgetStationNum() > 0);
+    bool inConnectWindow = ((long)(_staAttemptEndMs - now) > 0);
+    if (apClientActive && !inConnectWindow && !_staPaused) {
       _staPaused = true;
-      WiFi.disconnect(false); // Stop SDK STA channel sweeps that drop SoftAP clients
-      Serial.println(F("[ROUTER_1H] Router offline -> Pausing STA scan (keeping Local AP crisp; next check in 1h)"));
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false);
+      Serial.println(F("[ROUTER_1H] Router offline during AP session -> Pausing STA scan (next check in 1h)"));
+    } else if (!apClientActive && _staPaused) {
+      // No SoftAP phone active -> resume router STA immediately
+      WifiCredentials wc;
+      storageDB.loadWifiCreds(wc);
+      if (strlen(wc.staSsid) > 0 && strcmp(wc.staSsid, "Home_WiFi_Name") != 0) {
+        _staPaused = false;
+        _staAttemptEndMs = now + 90000UL;
+        WiFi.setAutoReconnect(true);
+        WiFi.setOutputPower(18.5f);
+        WiFi.begin(wc.staSsid, wc.staPass);
+      }
     }
     if ((long)(now - _lastRouterRetryMs) >= (long)ROUTER_RECONNECT_INTERVAL_MS) {
       _lastRouterRetryMs = now;
@@ -653,16 +664,23 @@ void CloudClient::update() {
       storageDB.loadWifiCreds(wc);
       if (strlen(wc.staSsid) > 0 && strcmp(wc.staSsid, "Home_WiFi_Name") != 0) {
         _staPaused = false;
-        _staAttemptEndMs = now + 20000UL;
+        _staAttemptEndMs = now + 90000UL;
         stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Check -> Checking Router Wi-Fi");
         Serial.println(F("[ROUTER_1H] 1h interval reached -> Checking Router STA connection..."));
+        WiFi.setAutoReconnect(true);
+        WiFi.setOutputPower(18.5f);
         WiFi.begin(wc.staSsid, wc.staPass);
       }
     }
     return;
   }
 
-  _staPaused = false;
+  static bool s_appliedConnectedTx = false;
+  if (_staPaused || !s_appliedConnectedTx) {
+    _staPaused = false;
+    s_appliedConnectedTx = true;
+    stateManager.applyWifiTxPower();
+  }
 
   // Periodic 1-Hour Router Recovery when connected to Router AP but Vercel Internet Probe failed 3x
   if (_connectivityIssue && ((long)(now - _lastRouterRetryMs) >= (long)ROUTER_RECONNECT_INTERVAL_MS)) {
