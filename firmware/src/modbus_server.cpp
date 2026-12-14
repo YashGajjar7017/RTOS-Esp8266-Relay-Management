@@ -149,50 +149,50 @@ bool ModbusTCPServer::writeCoil(uint16_t addr, bool wantOn, String& msgOut) {
   switch (addr) {
     case MB_COIL_OTA_PORT_500:
       stateManager.setOtaPort500Enabled(wantOn);
-      msgOut = wantOn ? "OTA Port 500 ENABLED" : "OTA Port 500 DISABLED";
+      msgOut = wantOn ? F("OTA Port 500 ENABLED") : F("OTA Port 500 DISABLED");
       return true;
     case MB_COIL_SIREN_MUTE:
       if (wantOn) stateManager.stopSiren();
-      msgOut = wantOn ? "Siren muted" : "Siren mute cleared";
+      msgOut = wantOn ? F("Siren muted") : F("Siren mute cleared");
       return true;
     case MB_COIL_SUNDAY_SCHED:
       stateManager.setSundayScheduleEnabled(wantOn);
-      msgOut = wantOn ? "Sunday schedule lock ENABLED" : "Sunday schedule lock DISABLED";
+      msgOut = wantOn ? F("Sunday schedule lock ENABLED") : F("Sunday schedule lock DISABLED");
       return true;
     case MB_COIL_AUTO_SCHED:
       stateManager.setAutoSchedule(wantOn, stateManager.getAutoSchedDay(),
         stateManager.getAutoSchedHour(), stateManager.getAutoSchedMin());
-      msgOut = wantOn ? "Auto-schedule ARMED" : "Auto-schedule PAUSED";
+      msgOut = wantOn ? F("Auto-schedule ARMED") : F("Auto-schedule PAUSED");
       return true;
     case MB_COIL_RESET_COOLDOWN:
       if (wantOn) stateManager.resetRelayLockout(1, "MODBUS_81");
-      msgOut = "Cooldown lockout reset";
+      msgOut = F("Cooldown lockout reset");
       return true;
     case MB_COIL_MQTT_RECONNECT:
       if (wantOn && WiFi.status() == WL_CONNECTED) {
         cloudClient.publishTelemetryNow();
         stateManager.addSystemLog("MODBUS_MQTT", "Modbus requested Cloud MQTT sync");
       }
-      msgOut = "Cloud MQTT sync triggered";
+      msgOut = F("Cloud MQTT sync triggered");
       return true;
     case MB_COIL_RESTART_ESP:
       if (wantOn) {
         schedulePowerCmd(1, "MODBUS_COIL10");
-        msgOut = "Restarting ESP8266 cleanly in 260ms...";
+        msgOut = F("Restarting ESP8266 cleanly in 260ms...");
       } else {
-        msgOut = "Write 1 to Restart coil (10) to reboot";
+        msgOut = F("Write 1 to Restart coil (10) to reboot");
       }
       return true;
     case MB_COIL_SHUTDOWN_ESP:
       if (wantOn) {
         schedulePowerCmd(2, "MODBUS_COIL11");
-        msgOut = "Shutting down ESP8266 (All Relays OFF + Persist + DeepSleep)...";
+        msgOut = F("Shutting down ESP8266 (All Relays OFF + Persist + DeepSleep)...");
       } else {
-        msgOut = "Write 1 to Shutdown coil (11) to shut down";
+        msgOut = F("Write 1 to Shutdown coil (11) to shut down");
       }
       return true;
     default:
-      msgOut = "Unsupported coil";
+      msgOut = F("Unsupported coil");
       return false;
   }
 }
@@ -204,65 +204,65 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
       bool on = (val != 0);
       if (on) stateManager.triggerRelay(1, "MODBUS_81");
       else    stateManager.cancelRelay(1, "MODBUS_81");
-      msgOut = on ? "Relay 1 turned ON" : "Relay 1 turned OFF";
+      msgOut = on ? F("Relay 1 turned ON") : F("Relay 1 turned OFF");
       return true;
     }
     case MB_REG_ON_HOURS_TENTHS: {
       float newH = (float)val / 10.0f;
       if (newH < MIN_ON_HOURS || newH > MAX_ON_HOURS) {
         setEx(0x03);
-        msgOut = "ON hours out of range (1..480 = 0.1..48.0h)";
+        msgOut = F("ON hours out of range (1..480 = 0.1..48.0h)");
         return false;
       }
       stateManager.updateTimers(newH, stateManager.getLockoutDays());
-      msgOut = String("Configured ON Hours -> ") + String(newH, 1) + "h";
+      msgOut = String(F("Configured ON Hours -> ")) + String(newH, 1) + "h";
       return true;
     }
     case MB_REG_LOCKOUT_DAYS_HUND: {
       float newD = (float)val / 100.0f;
       if (newD < MIN_LOCKOUT_DAYS || newD > MAX_LOCKOUT_DAYS) {
         setEx(0x03);
-        msgOut = "Cooldown days out of range (1..3000 = 0.01..30.0d)";
+        msgOut = F("Cooldown days out of range (1..3000 = 0.01..30.0d)");
         return false;
       }
       stateManager.updateTimers(stateManager.getOnHours(), newD);
-      msgOut = String("Configured Cooldown Days -> ") + String(newD, 2) + "d";
+      msgOut = String(F("Configured Cooldown Days -> ")) + String(newD, 2) + "d";
       return true;
     }
     case MB_REG_RESTART_CMD: {
       if (val == 1 || val == 0x55AA) {
         schedulePowerCmd(1, "MODBUS_REG25");
-        msgOut = "Restart command accepted (Reg 25) -> ESP8266 rebooting in 260ms";
+        msgOut = F("Restart command accepted (Reg 25) -> ESP8266 rebooting in 260ms");
         return true;
       }
       setEx(0x03);
-      msgOut = "Write 1 (or 0x55AA) to Reg 25 to Restart ESP8266";
+      msgOut = F("Write 1 (or 0x55AA) to Reg 25 to Restart ESP8266");
       return false;
     }
     case MB_REG_SHUTDOWN_CMD: {
       if (val == 1 || val == 0xDEAD) {
         schedulePowerCmd(2, "MODBUS_REG26");
-        msgOut = "Shutdown command accepted (Reg 26) -> Relays OFF, Flash saved, entering DeepSleep";
+        msgOut = F("Shutdown command accepted (Reg 26) -> Relays OFF, Flash saved, entering DeepSleep");
         return true;
       }
       setEx(0x03);
-      msgOut = "Write 1 (or 0xDEAD) to Reg 26 to Shutdown ESP8266";
+      msgOut = F("Write 1 (or 0xDEAD) to Reg 26 to Shutdown ESP8266");
       return false;
     }
     case MB_REG_EXTRA_TIME_MIN: {
       if (val < 1 || val > 720) {
         setEx(0x03);
-        msgOut = "Extra Time minutes must be 1..720";
+        msgOut = F("Extra Time minutes must be 1..720");
         return false;
       }
       stateManager.grantExtraTime(val, "MODBUS_81", "Modbus Emergency Extra Grant");
-      msgOut = String("Granted ") + val + " min Extra Time via Modbus Reg 27";
+      msgOut = String(F("Granted ")) + val + F(" min Extra Time via Modbus Reg 27");
       return true;
     }
     case MB_REG_RELAY_MASK: {
       if (val > 15) {
         setEx(0x03);
-        msgOut = "Relay bitmask must be 0..15 (bits 0..3)";
+        msgOut = F("Relay bitmask must be 0..15 (bits 0..3)");
         return false;
       }
       for (int i = 0; i < 4; i++) {
@@ -272,7 +272,7 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
         if (want && !ch->relayActive) stateManager.triggerRelay(ch->id, "MODBUS_MASK");
         else if (!want && ch->relayActive) stateManager.cancelRelay(ch->id, "MODBUS_MASK");
       }
-      msgOut = String("Applied Relays 1-4 Bitmask = 0x") + String(val, HEX);
+      msgOut = String(F("Applied Relays 1-4 Bitmask = 0x")) + String(val, HEX);
       return true;
     }
     case MB_REG_AUTO_SCHED_HM: {
@@ -280,21 +280,21 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
       uint16_t mm = val % 100U;
       if (hh > 23 || mm > 59) {
         setEx(0x03);
-        msgOut = "Auto-schedule HHMM must be valid 0000..2359";
+        msgOut = F("Auto-schedule HHMM must be valid 0000..2359");
         return false;
       }
       stateManager.setAutoSchedule(true, stateManager.getAutoSchedDay(), (uint8_t)hh, (uint8_t)mm);
-      msgOut = String("Auto-schedule armed at ") + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
+      msgOut = String(F("Auto-schedule armed at ")) + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
       return true;
     }
     case MB_REG_BUZZER_TEST: {
-      if (val == 1)      { stateManager.soundAckBuzzer(); msgOut = "Played 3-tone ACK chime"; }
-      else if (val == 2) { stateManager.soundOtaOkBeeps(false); msgOut = "Played 3 OTA OK beeps"; }
-      else if (val == 3) { stateManager.soundOtaFailBeeps(false); msgOut = "Played 2 long OTA Fail beeps"; }
-      else if (val == 4) { stateManager.stopSiren(); msgOut = "Silenced active siren"; }
+      if (val == 1)      { stateManager.soundAckBuzzer(); msgOut = F("Played 3-tone ACK chime"); }
+      else if (val == 2) { stateManager.soundOtaOkBeeps(false); msgOut = F("Played 3 OTA OK beeps"); }
+      else if (val == 3) { stateManager.soundOtaFailBeeps(false); msgOut = F("Played 2 long OTA Fail beeps"); }
+      else if (val == 4) { stateManager.stopSiren(); msgOut = F("Silenced active siren"); }
       else {
         setEx(0x03);
-        msgOut = "Buzzer register accepts 1=ACK, 2=OTA_OK, 3=OTA_FAIL, 4=Mute";
+        msgOut = F("Buzzer register accepts 1=ACK, 2=OTA_OK, 3=OTA_FAIL, 4=Mute");
         return false;
       }
       return true;
@@ -303,31 +303,31 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
       if (val == 1) {
         WiFi.reconnect();
         stateManager.addSystemLog("MODBUS_WIFI", "Wi-Fi STA reconnect requested via Modbus Reg 31");
-        msgOut = "Wi-Fi STA reconnect triggered";
+        msgOut = F("Wi-Fi STA reconnect triggered");
       } else if (val == 2) {
         cloudClient.publishTelemetryNow();
-        msgOut = "Cloud MQTT publish triggered";
+        msgOut = F("Cloud MQTT publish triggered");
       } else if (val == 3) {
         stateManager.persistNow();
-        msgOut = "Persisted all state & analytics to Flash";
+        msgOut = F("Persisted all state & analytics to Flash");
       } else if (val == 4) {
         for (int i = 0; i < stateManager.getRelayCount(); i++) {
           const RelayChannel* ch = stateManager.getRelay(i);
           if (ch && ch->enabled) stateManager.cancelRelay(ch->id, "MODBUS_ALL_OFF");
         }
-        msgOut = "Emergency ALL Relays OFF executed";
+        msgOut = F("Emergency ALL Relays OFF executed");
       } else if (val == 5) {
         stateManager.resetRelayLockout(1, "MODBUS_81");
-        msgOut = "Cooldown reset";
+        msgOut = F("Cooldown reset");
       } else if (val == 6) {
         schedulePowerCmd(1, "MODBUS_REG31");
-        msgOut = "Restarting ESP8266 via Reg 31...";
+        msgOut = F("Restarting ESP8266 via Reg 31...");
       } else if (val == 7) {
         schedulePowerCmd(2, "MODBUS_REG31");
-        msgOut = "Shutting down ESP8266 via Reg 31...";
+        msgOut = F("Shutting down ESP8266 via Reg 31...");
       } else {
         setEx(0x03);
-        msgOut = "SysCtrl accepts 1=WiFiReconn, 2=MqttSync, 3=SaveFlash, 4=AllOff, 5=ResetLock, 6=Restart, 7=Shutdown";
+        msgOut = F("SysCtrl accepts 1=WiFiReconn, 2=MqttSync, 3=SaveFlash, 4=AllOff, 5=ResetLock, 6=Restart, 7=Shutdown");
         return false;
       }
       return true;
@@ -335,16 +335,16 @@ bool ModbusTCPServer::writeRegister(uint16_t addr, uint16_t val, uint8_t* exCode
     case MB_REG_WIFI_RANGE: {
       if (val < WIFI_RANGE_MIN_LEVEL || val > WIFI_RANGE_MAX_LEVEL) {
         setEx(0x03);
-        msgOut = "Wi-Fi Range must be 1..10 (1=Very Small Area)";
+        msgOut = F("Wi-Fi Range must be 1..10 (1=Very Small Area)");
         return false;
       }
       stateManager.setWifiRangeLevel((uint8_t)val, "MODBUS_REG32");
-      msgOut = String("Wi-Fi Area Range -> ") + val + "/10 (" + String(stateManager.getWifiTxPowerDbm(), 1) + " dBm)";
+      msgOut = String(F("Wi-Fi Area Range -> ")) + val + F("/10 (") + String(stateManager.getWifiTxPowerDbm(), 1) + F(" dBm)");
       return true;
     }
     default:
       setEx(0x02);
-      msgOut = String("Register ") + addr + " is read-only or invalid";
+      msgOut = String(F("Register ")) + addr + F(" is read-only or invalid");
       return false;
   }
 }

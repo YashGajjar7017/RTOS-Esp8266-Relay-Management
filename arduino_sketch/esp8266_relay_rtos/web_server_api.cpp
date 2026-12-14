@@ -15,7 +15,12 @@
 WebServerAPI webServerAPI;
 const byte DNS_PORT = 53;
 
-WebServerAPI::WebServerAPI() : _server(HTTP_SERVER_PORT), _otaServer(OTA_PORT), _otaServerRunning(false) {}
+WebServerAPI::WebServerAPI()
+#if ENABLE_OTA_SERVER
+  : _server(HTTP_SERVER_PORT), _otaServer(OTA_PORT), _otaServerRunning(false) {}
+#else
+  : _server(HTTP_SERVER_PORT) {}
+#endif
 
 void WebServerAPI::begin() {
   IPAddress apIP = WiFi.softAPIP();
@@ -27,7 +32,7 @@ void WebServerAPI::begin() {
 #if ENABLE_OTA_SERVER
   setOtaServerEnabled(stateManager.isOtaPort500Enabled());
 #endif
-  Serial.printf("[WEB] Web Server listening on http://%s\n", apIP.toString().c_str());
+  Serial.printf_P(PSTR("[WEB] Web Server listening on http://%s\n"), apIP.toString().c_str());
 }
 
 void WebServerAPI::setOtaServerEnabled(bool enabled) {
@@ -122,11 +127,11 @@ void WebServerAPI::setupRoutes() {
   // Live 115200-Baud UART Hardware Serial Debug Output (Local AP + Super Admin Only, Zero Cloud Leak!)
   _server.on("/api/serial", HTTP_GET, [this]() {
     String role = _server.arg("role");
-    if (role != "admin") {
-      sendError(403, "115200 baud Serial Debug is restricted to Admin on Local AP.");
+    if (role != F("admin")) {
+      sendErrorP(403, F("115200 baud Serial Debug is restricted to Admin on Local AP."));
       return;
     }
-    DynamicJsonDocument doc(1792);
+    DynamicJsonDocument doc(1280);
     doc["success"] = true;
     doc["baud"] = 115200;
     doc["heap"] = ESP.getFreeHeap();
@@ -135,7 +140,7 @@ void WebServerAPI::setupRoutes() {
     doc["txDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
     doc["serialText"] = avSerialRingRead();
     String out;
-    out.reserve(1500);
+    out.reserve(1150);
     serializeJson(doc, out);
     sendJsonResponse(200, out);
   });
@@ -146,7 +151,7 @@ void WebServerAPI::setupRoutes() {
   });
   _server.on("/api/modbus/write", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing Modbus write payload");
+      sendErrorP(400, F("Missing Modbus write payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -242,7 +247,7 @@ void WebServerAPI::setupRoutes() {
   _server.on("/api/settings", HTTP_POST, std::bind(&WebServerAPI::handlePostConfig, this));
   _server.on("/api/sync_time", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing time payload");
+      sendErrorP(400, F("Missing time payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -251,7 +256,7 @@ void WebServerAPI::setupRoutes() {
     int32_t tzOffsetSec = doc["tzOffsetSec"] | 19800;
     const char* source = doc["source"] | "PHONE_APP";
     if (epoch < 1700000000UL) {
-      sendError(400, "Invalid epoch timestamp");
+      sendErrorP(400, F("Invalid epoch timestamp"));
       return;
     }
     stateManager.syncDateTime(epoch, tzOffsetSec, source);
@@ -407,21 +412,21 @@ void WebServerAPI::setupRoutes() {
   _server.on("/api/ota/start",  HTTP_OPTIONS, sendCORS);
   _server.on("/api/ota/rollback", HTTP_OPTIONS, sendCORS);
   _server.on("/api/ota/status", HTTP_GET, [this]() {
-    sendJsonResponse(200, "{\"otaReady\":false,\"mode\":\"MAIN_NO_OTA\",\"error\":\"Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB for 16-part OTA.\"}");
+    sendJsonP(200, PSTR("{\"otaReady\":false,\"mode\":\"MAIN_NO_OTA\",\"error\":\"Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB for 16-part OTA.\"}"));
   });
   _server.on("/api/ota/start", HTTP_POST, [this]() {
-    sendError(501, "Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB to flash wirelessly.");
+    sendErrorP(501, F("Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin via USB to flash wirelessly."));
   });
   _server.on("/api/ota/rollback", HTTP_POST, [this]() {
-    sendError(501, "Flash CyberRelay-OTA-Updater.bin via USB for /api/ota/rollback, or use App Backup / Vercel LTS recovery.");
+    sendErrorP(501, F("Flash CyberRelay-OTA-Updater.bin via USB for /api/ota/rollback, or use App Backup / Vercel LTS recovery."));
   });
   _server.on("/api/ota", HTTP_POST, [this]() {
-    sendError(501, "Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin when performing wireless OTA.");
+    sendErrorP(501, F("Main normal firmware runs without OTA server. Flash CyberRelay-OTA-Updater.bin when performing wireless OTA."));
   });
 #endif
   _server.on("/api/auth/otp", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing OTP payload");
+      sendErrorP(400, F("Missing OTP payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -430,16 +435,17 @@ void WebServerAPI::setupRoutes() {
     const char* role = doc["role"] | "user";
     const char* code = doc["otp"] | "";
     bool stored = storageDB.issueOtpForUser(user, code);
-    stateManager.addSystemLog("AUTH_OTP", (String("OTP active for ") + user + " (" + role + "): " + code).c_str());
-    Serial.printf("[AUTH-OTP][TEST] User: %s | Role: %s | OTP: %s | Stored: %d | Uptime: %us\n",
+    stateManager.addSystemLog("AUTH_OTP", (String(F("OTP active for ")) + user + " (" + role + "): " + code).c_str());
+    Serial.printf_P(PSTR("[AUTH-OTP][TEST] User: %s | Role: %s | OTP: %s | Stored: %d | Uptime: %us\n"),
       user, role, code, stored ? 1 : 0, stateManager.getUptime());
-    sendJsonResponse(200, stored ? "{\"success\":true,\"message\":\"OTP stored on ESP8266 for cross-device login\"}" : "{\"success\":false,\"message\":\"Invalid OTP format\"}");
+    sendJsonP(200, stored ? PSTR("{\"success\":true,\"message\":\"OTP stored on ESP8266 for cross-device login\"}")
+                          : PSTR("{\"success\":false,\"message\":\"Invalid OTP format\"}"));
     stateManager.soundAckBuzzer();
   });
 
   _server.on("/api/auth/verify_otp", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing verify OTP payload");
+      sendErrorP(400, F("Missing verify OTP payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -447,10 +453,10 @@ void WebServerAPI::setupRoutes() {
     const char* user = doc["username"] | "";
     const char* code = doc["otp"] | "";
     if (storageDB.verifyOtpForUser(user, code)) {
-      stateManager.addSystemLog("OTP_OK", (String("Cross-device OTP verified for ") + user).c_str());
-      sendJsonResponse(200, "{\"verified\":true,\"message\":\"OTP Verified on ESP8266\"}");
+      stateManager.addSystemLog("OTP_OK", (String(F("Cross-device OTP verified for ")) + user).c_str());
+      sendJsonP(200, PSTR("{\"verified\":true,\"message\":\"OTP Verified on ESP8266\"}"));
     } else {
-      sendError(403, "Invalid or expired OTP on ESP8266");
+      sendErrorP(403, F("Invalid or expired OTP on ESP8266"));
     }
   });
   _server.on("/api/auth/reset_password", HTTP_POST, std::bind(&WebServerAPI::handleAuthResetPassword, this));
@@ -459,7 +465,7 @@ void WebServerAPI::setupRoutes() {
   // Level 2 One-Time Grant Endpoints
   _server.on("/api/auth/request_grant", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing payload");
+      sendErrorP(400, F("Missing payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -472,7 +478,7 @@ void WebServerAPI::setupRoutes() {
       StaticJsonDocument<128> resp;
       resp["success"] = true;
       resp["requestId"] = reqId;
-      resp["message"] = "One-time access request submitted. Waiting for Admin confirmation popup.";
+      resp["message"] = F("One-time access request submitted. Waiting for Admin confirmation popup.");
       String out;
       serializeJson(resp, out);
       sendJsonResponse(200, out);
@@ -483,7 +489,7 @@ void WebServerAPI::setupRoutes() {
 
   _server.on("/api/auth/approve_grant", HTTP_POST, [this]() {
     if (!_server.hasArg("plain")) {
-      sendError(400, "Missing payload");
+      sendErrorP(400, F("Missing payload"));
       return;
     }
     StaticJsonDocument<256> doc;
@@ -495,7 +501,7 @@ void WebServerAPI::setupRoutes() {
       StaticJsonDocument<256> resp;
       resp["success"] = true;
       resp["oneTimeToken"] = token;
-      resp["message"] = "Admin authorized 1-time grant successfully";
+      resp["message"] = F("Admin authorized 1-time grant successfully");
       String out;
       serializeJson(resp, out);
       sendJsonResponse(200, out);
@@ -506,7 +512,7 @@ void WebServerAPI::setupRoutes() {
 
   _server.on("/api/auth/reject_grant", HTTP_POST, [this]() {
     storageDB.rejectOneTimeRequest();
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Request dismissed\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Request dismissed\"}"));
   });
 
   // Level 3 Monthly Analytics Endpoint
@@ -526,12 +532,12 @@ void WebServerAPI::setupRoutes() {
 }
 
 void WebServerAPI::sendJsonResponse(int code, const String& json) {
-  _server.sendHeader("Access-Control-Allow-Origin", "*");
-  _server.sendHeader("Connection", "close");
-  _server.sendHeader("Cache-Control", "no-store");
+  _server.sendHeader(F("Access-Control-Allow-Origin"), F("*"));
+  _server.sendHeader(F("Connection"), F("close"));
+  _server.sendHeader(F("Cache-Control"), F("no-store"));
   size_t totalLen = json.length();
   _server.setContentLength(totalLen);
-  _server.send(code, "application/json", "");
+  _server.send_P(code, PSTR("application/json"), PSTR(""));
   const char* ptr = json.c_str();
   size_t sent = 0;
   while (sent < totalLen) {
@@ -542,6 +548,13 @@ void WebServerAPI::sendJsonResponse(int code, const String& json) {
   }
 }
 
+void WebServerAPI::sendJsonP(int code, PGM_P pgmJson) {
+  _server.sendHeader(F("Access-Control-Allow-Origin"), F("*"));
+  _server.sendHeader(F("Connection"), F("close"));
+  _server.sendHeader(F("Cache-Control"), F("no-store"));
+  _server.send_P(code, PSTR("application/json"), pgmJson);
+}
+
 void WebServerAPI::sendError(int code, const String& message) {
   StaticJsonDocument<128> doc;
   doc["error"] = true;
@@ -549,6 +562,10 @@ void WebServerAPI::sendError(int code, const String& message) {
   String output;
   serializeJson(doc, output);
   sendJsonResponse(code, output);
+}
+
+void WebServerAPI::sendErrorP(int code, const __FlashStringHelper* msg) {
+  sendError(code, String(msg));
 }
 
 void WebServerAPI::handleRoot() {
@@ -576,21 +593,21 @@ void WebServerAPI::handleGetStatus() {
 
 void WebServerAPI::handlePostConfig() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing JSON payload");
+    sendErrorP(400, F("Missing JSON payload"));
     return;
   }
 
   StaticJsonDocument<256> doc;
   DeserializationError err = deserializeJson(doc, _server.arg("plain"));
   if (err) {
-    sendError(400, "Invalid JSON payload");
+    sendErrorP(400, F("Invalid JSON payload"));
     return;
   }
 
   // Check role: Guest is strictly blocked
   const char* callerRole = doc["userRole"] | "";
-  if (strcmp(callerRole, "guest_analytics") == 0) {
-    sendError(403, "Access Denied: Guest accounts are read-only.");
+  if (strcmp_P(callerRole, PSTR("guest_analytics")) == 0) {
+    sendErrorP(403, F("Access Denied: Guest accounts are read-only."));
     return;
   }
 
@@ -602,11 +619,11 @@ void WebServerAPI::handlePostConfig() {
   if (onHours > 0.0f || lockoutDays > 0.0f) {
     if (onHours < MIN_ON_HOURS || onHours > MAX_ON_HOURS ||
         lockoutDays < MIN_LOCKOUT_DAYS || lockoutDays > MAX_LOCKOUT_DAYS) {
-      sendError(400, "Values out of allowed range");
+      sendErrorP(400, F("Values out of allowed range"));
       return;
     }
     if (!stateManager.updateTimers(onHours, lockoutDays)) {
-      sendError(500, "Failed to persist timer configuration");
+      sendErrorP(500, F("Failed to persist timer configuration"));
       return;
     }
     updatedAnything = true;
@@ -616,7 +633,7 @@ void WebServerAPI::handlePostConfig() {
     stateManager.setWifiRangeLevel((uint8_t)wifiRangeLevel, "APP_CONFIG");
     updatedAnything = true;
   } else if (wifiRangeLevel != -1) {
-    sendError(400, "Wi-Fi Range Level must be 1 to 10");
+    sendErrorP(400, F("Wi-Fi Range Level must be 1 to 10"));
     return;
   }
 
@@ -625,18 +642,18 @@ void WebServerAPI::handlePostConfig() {
     resp["success"] = true;
     resp["wifiRangeLevel"] = stateManager.getWifiRangeLevel();
     resp["wifiTxPowerDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
-    resp["message"] = "Configuration updated and saved";
+    resp["message"] = F("Configuration updated and saved");
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
   } else {
-    sendError(400, "No valid settings supplied");
+    sendErrorP(400, F("No valid settings supplied"));
   }
 }
 
 void WebServerAPI::handlePostControl() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing command payload");
+    sendErrorP(400, F("Missing command payload"));
     return;
   }
 
@@ -649,52 +666,52 @@ void WebServerAPI::handlePostControl() {
 
   // 3-Tier Rule Check:
   // Tier 3: Guest is strictly prohibited from executing controls
-  if (strcmp(userRole, "guest_analytics") == 0) {
-    sendError(403, "Access Denied: Guest account cannot trigger hardware controls.");
+  if (strcmp_P(userRole, PSTR("guest_analytics")) == 0) {
+    sendErrorP(403, F("Access Denied: Guest account cannot trigger hardware controls."));
     return;
   }
 
   // Tier 2: Mahi_Gajjar requires 1-time token ONLY when locked without Extra Time;
   // Starting in IDLE, starting/pausing Admin-approved Extra Time, or Virtual D2 Touch fallback is permitted cleanly!
-  bool isExtraAction = (strcmp(action, "start_extra_time") == 0 && stateManager.getExtraTimeRemainingSec() > 0) ||
-                       (strcmp(action, "virtual_touch") == 0) ||
-                       (strcmp(action, "cancel") == 0);
-  if (strcmp(userRole, "guarded_operator") == 0 && !isExtraAction) {
+  bool isExtraAction = (strcmp_P(action, PSTR("start_extra_time")) == 0 && stateManager.getExtraTimeRemainingSec() > 0) ||
+                       (strcmp_P(action, PSTR("virtual_touch")) == 0) ||
+                       (strcmp_P(action, PSTR("cancel")) == 0);
+  if (strcmp_P(userRole, PSTR("guarded_operator")) == 0 && !isExtraAction) {
     if (!oneTimeToken || strlen(oneTimeToken) == 0) {
-      sendError(403, "One-Time Admin Authorization required for this operation.");
+      sendErrorP(403, F("One-Time Admin Authorization required for this operation."));
       return;
     }
   }
 
   uint8_t relayId = doc["relayId"] | 1;
 
-  if (strcmp(action, "trigger") == 0) {
+  if (strcmp_P(action, PSTR("trigger")) == 0) {
     if (stateManager.triggerRelay(relayId, requestedBy, oneTimeToken)) {
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay cycle triggered\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay cycle triggered\"}"));
     } else {
-      sendError(400, "Cannot trigger: relay is not in IDLE state, or 1-time token invalid.");
+      sendErrorP(400, F("Cannot trigger: relay is not in IDLE state, or 1-time token invalid."));
     }
   } 
-  else if (strcmp(action, "cancel") == 0) {
+  else if (strcmp_P(action, PSTR("cancel")) == 0) {
     stateManager.cancelRelay(relayId, requestedBy);
     stateManager.recordAuthorActivity(requestedBy, false);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Cycle stopped cleanly\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Cycle stopped cleanly\"}"));
   }
-  else if (strcmp(action, "restart") == 0) {
+  else if (strcmp_P(action, PSTR("restart")) == 0) {
     if (stateManager.restartRelay(relayId, requestedBy)) {
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay restarted cleanly\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay restarted cleanly\"}"));
     } else {
-      sendError(400, "Cannot restart relay while cooldown lockout is active.");
+      sendErrorP(400, F("Cannot restart relay while cooldown lockout is active."));
     }
   }
-  else if (strcmp(action, "toggle") == 0) {
+  else if (strcmp_P(action, PSTR("toggle")) == 0) {
     stateManager.toggleRelay(relayId, requestedBy);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay state toggled\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay state toggled\"}"));
   }
-  else if (strcmp(action, "extend") == 0) {
+  else if (strcmp_P(action, PSTR("extend")) == 0) {
     // Admin can extend active running relay timer
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator can extend active timer.");
+      sendErrorP(403, F("Only Super Administrator can extend active timer."));
       return;
     }
     int extraMinutes = doc["minutes"] | (doc["seconds"] | 0) / 60;
@@ -703,18 +720,18 @@ void WebServerAPI::handlePostControl() {
     if (stateManager.extendRelayTimer(relayId, extraSec)) {
       StaticJsonDocument<128> resp;
       resp["success"] = true;
-      resp["message"] = String("Timer extended by ") + extraMinutes + " minutes";
+      resp["message"] = String(F("Timer extended by ")) + extraMinutes + F(" minutes");
       String s;
       serializeJson(resp, s);
       sendJsonResponse(200, s);
     } else {
-      sendError(400, "Cannot extend timer: relay is not actively energized");
+      sendErrorP(400, F("Cannot extend timer: relay is not actively energized"));
     }
   }
-  else if (strcmp(action, "set_user_status") == 0) {
+  else if (strcmp_P(action, PSTR("set_user_status")) == 0) {
     // Admin can temporarily disable or enable user accounts
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Administrator can change account status.");
+      sendErrorP(403, F("Only Administrator can change account status."));
       return;
     }
     const char* target = doc["targetUsername"] | "";
@@ -724,7 +741,7 @@ void WebServerAPI::handlePostControl() {
     if (storageDB.setUserStatus(target, newStatus, adminPass, err)) {
       StaticJsonDocument<128> resp;
       resp["success"] = true;
-      resp["message"] = String("User status updated to ") + newStatus;
+      resp["message"] = String(F("User status updated to ")) + newStatus;
       String s;
       serializeJson(resp, s);
       sendJsonResponse(200, s);
@@ -732,47 +749,47 @@ void WebServerAPI::handlePostControl() {
       sendError(400, err);
     }
   }
-  else if (strcmp(action, "reset_lockout") == 0) {
+  else if (strcmp_P(action, PSTR("reset_lockout")) == 0) {
     // Only Yash_Gajjar (admin) can bypass lockout
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator (Yash_Gajjar) can bypass lockout.");
+      sendErrorP(403, F("Only Super Administrator (Yash_Gajjar) can bypass lockout."));
       return;
     }
 
     if (stateManager.resetRelayLockout(relayId, "ADMIN_APP")) {
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Lockout bypassed by Admin\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Lockout bypassed by Admin\"}"));
     } else {
-      sendError(400, "Lockout reset failed: relay is not in lockout");
+      sendErrorP(400, F("Lockout reset failed: relay is not in lockout"));
     }
   } 
-  else if (strcmp(action, "buzzer_test") == 0) {
+  else if (strcmp_P(action, PSTR("buzzer_test")) == 0) {
     if (stateManager.isSilentMode()) {
-      sendJsonResponse(200, "{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer stays muted\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer stays muted\"}"));
       return;
     }
     stateManager.soundBuzzer(true);
     delay(300);
     stateManager.soundBuzzer(false);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Buzzer test fired on D8\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Buzzer test fired on D8\"}"));
   }
-  else if (strcmp(action, "drone_tune") == 0) {
+  else if (strcmp_P(action, PSTR("drone_tune")) == 0) {
     stateManager.soundDroneStartupTune();
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Drone controller startup tune played on D8\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Drone controller startup tune played on D8\"}"));
   }
-  else if (strcmp(action, "check_ack") == 0 || strcmp(action, "sound_ack") == 0) {
+  else if (strcmp_P(action, PSTR("check_ack")) == 0 || strcmp_P(action, PSTR("sound_ack")) == 0) {
     stateManager.soundAckBuzzer();
     stateManager.setAckVerified(true);
     stateManager.addSystemLog("ACK_TEST", "User verified ACK handshake. 3-beep buzzer sounded on D8.");
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"ACK Verified: 3-beep audio confirmation sounded on D8\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"ACK Verified: 3-beep audio confirmation sounded on D8\"}"));
   }
-  else if (strcmp(action, "silence_siren") == 0 || strcmp(action, "stop_siren") == 0) {
+  else if (strcmp_P(action, PSTR("silence_siren")) == 0 || strcmp_P(action, PSTR("stop_siren")) == 0) {
     stateManager.stopSiren();
     stateManager.clearPendingAlert();
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Siren silenced\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Siren silenced\"}"));
   }
-  else if (strcmp(action, "extra_time") == 0 || strcmp(action, "grant_extra_time") == 0) {
+  else if (strcmp_P(action, PSTR("extra_time")) == 0 || strcmp_P(action, PSTR("grant_extra_time")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator (Yash_Gajjar) can grant temporary extra time.");
+      sendErrorP(403, F("Only Super Administrator (Yash_Gajjar) can grant temporary extra time."));
       return;
     }
     uint16_t mins = doc["minutes"] | 0;
@@ -781,7 +798,7 @@ void WebServerAPI::handlePostControl() {
       mins = (uint16_t)(hrs * 60.0f);
     }
     if (mins < 1 || mins > 720) {
-      sendError(400, "Extra time must be between 1 and 720 minutes (e.g. 3 to 5 hours).");
+      sendErrorP(400, F("Extra time must be between 1 and 720 minutes (e.g. 3 to 5 hours)."));
       return;
     }
     const char* reason = doc["reason"] | "Out of Battery Emergency";
@@ -789,33 +806,33 @@ void WebServerAPI::handlePostControl() {
     if (stateManager.grantExtraTime(mins, byUser, reason)) {
       StaticJsonDocument<160> resp;
       resp["success"] = true;
-      resp["message"] = String("Extra time banked (+") + String(mins / 60.0f, 1) + "h). Press D2 Touch or Start button to turn Relay ON!";
+      resp["message"] = String(F("Extra time banked (+")) + String(mins / 60.0f, 1) + F("h). Press D2 Touch or Start button to turn Relay ON!");
       String out;
       serializeJson(resp, out);
       sendJsonResponse(200, out);
     } else {
-      sendError(500, "Failed to apply extra time");
+      sendErrorP(500, F("Failed to apply extra time"));
     }
   }
-  else if (strcmp(action, "start_extra_time") == 0) {
+  else if (strcmp_P(action, PSTR("start_extra_time")) == 0) {
     const char* byUser = doc["requestedBy"] | "USER_APP";
     if (stateManager.triggerExtraTime(byUser)) {
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay started using Remaining Extra Time Bank!\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay started using Remaining Extra Time Bank!\"}"));
     } else {
-      sendError(400, "No remaining extra time available or relay is already active");
+      sendErrorP(400, F("No remaining extra time available or relay is already active"));
     }
   }
-  else if (strcmp(action, "virtual_touch") == 0) {
+  else if (strcmp_P(action, PSTR("virtual_touch")) == 0) {
     const char* byUser = doc["requestedBy"] | "APP_TOUCH";
     if (stateManager.triggerVirtualTouch(byUser)) {
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Virtual D2 Touch Switch executed!\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Virtual D2 Touch Switch executed!\"}"));
     } else {
-      sendError(400, "Relay is in Lockout Cooldown with 0 Extra Time available");
+      sendErrorP(400, F("Relay is in Lockout Cooldown with 0 Extra Time available"));
     }
   }
-  else if (strcmp(action, "set_extra_time") == 0 || strcmp(action, "reduce_extra_time") == 0) {
+  else if (strcmp_P(action, PSTR("set_extra_time")) == 0 || strcmp_P(action, PSTR("reduce_extra_time")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator can modify Extra Time Bank.");
+      sendErrorP(403, F("Only Super Administrator can modify Extra Time Bank."));
       return;
     }
     int mins = doc["minutes"] | -1;
@@ -827,46 +844,46 @@ void WebServerAPI::handlePostControl() {
     if (stateManager.setExtraTime((uint16_t)mins, byUser)) {
       StaticJsonDocument<160> resp;
       resp["success"] = true;
-      resp["message"] = (mins == 0) ? String("Extra Time stopped & cleared immediately!") : (String("Extra Time updated to ") + String(mins / 60.0f, 2) + "h");
+      resp["message"] = (mins == 0) ? String(F("Extra Time stopped & cleared immediately!")) : (String(F("Extra Time updated to ")) + String(mins / 60.0f, 2) + "h");
       String out;
       serializeJson(resp, out);
       sendJsonResponse(200, out);
     } else {
-      sendError(400, "Invalid minutes for Extra Time update (0-720)");
+      sendErrorP(400, F("Invalid minutes for Extra Time update (0-720)"));
     }
   }
-  else if (strcmp(action, "clear_extra_time") == 0) {
+  else if (strcmp_P(action, PSTR("clear_extra_time")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator can stop & clear Extra Time Bank.");
+      sendErrorP(403, F("Only Super Administrator can stop & clear Extra Time Bank."));
       return;
     }
     const char* byUser = doc["requestedBy"] | "Yash_Gajjar";
     bool stopRelay = doc["stopRelay"] | true;
     stateManager.clearExtraTime(byUser, stopRelay);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Extra Time stopped & cleared immediately!\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Extra Time stopped & cleared immediately!\"}"));
   }
-  else if (strcmp(action, "sync_time") == 0) {
+  else if (strcmp_P(action, PSTR("sync_time")) == 0) {
     uint32_t epoch = doc["epoch"] | 0;
     int32_t tzOffsetSec = doc["tzOffsetSec"] | 19800;
     if (epoch > 1700000000UL) {
       stateManager.syncDateTime(epoch, tzOffsetSec, "PHONE_APP");
-      sendJsonResponse(200, "{\"success\":true,\"message\":\"Date & Time synced and schedule updated\"}");
+      sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Date & Time synced and schedule updated\"}"));
     } else {
-      sendError(400, "Invalid epoch timestamp");
+      sendErrorP(400, F("Invalid epoch timestamp"));
     }
   }
-  else if (strcmp(action, "set_sunday_schedule") == 0) {
+  else if (strcmp_P(action, PSTR("set_sunday_schedule")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Administrator can toggle schedule mode.");
+      sendErrorP(403, F("Only Administrator can toggle schedule mode."));
       return;
     }
     bool en = doc["enabled"] | true;
     stateManager.setSundayScheduleEnabled(en);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Sunday-to-Sunday schedule updated\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Sunday-to-Sunday schedule updated\"}"));
   }
-  else if (strcmp(action, "set_auto_schedule") == 0) {
+  else if (strcmp_P(action, PSTR("set_auto_schedule")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Administrator can configure auto schedule.");
+      sendErrorP(403, F("Only Administrator can configure auto schedule."));
       return;
     }
     bool en = doc["enabled"] | false;
@@ -879,35 +896,35 @@ void WebServerAPI::handlePostControl() {
     uint32_t eEp = doc["endEpoch"] | 0;
     stateManager.setAutoSchedule(en, day, hr, mn, shr, smn, sEp, eEp);
     stateManager.recordAuthorActivity(requestedBy, false);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Date/Time schedule saved on ESP8266\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Date/Time schedule saved on ESP8266\"}"));
   }
-  else if (strcmp(action, "test_ota_ok") == 0) {
+  else if (strcmp_P(action, PSTR("test_ota_ok")) == 0) {
     stateManager.soundOtaOkBeeps(false);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"OTA OK confirmation: 3 short beeps fired\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"OTA OK confirmation: 3 short beeps fired\"}"));
   }
-  else if (strcmp(action, "test_ota_fail") == 0) {
+  else if (strcmp_P(action, PSTR("test_ota_fail")) == 0) {
     stateManager.soundOtaFailBeeps(false);
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"OTA Fail alert: 2 long beeps fired\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"OTA Fail alert: 2 long beeps fired\"}"));
   }
-  else if (strcmp(action, "set_ota_port") == 0) {
+  else if (strcmp_P(action, PSTR("set_ota_port")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Administrator can enable or disable OTA Port 500.");
+      sendErrorP(403, F("Only Administrator can enable or disable OTA Port 500."));
       return;
     }
     bool en = doc["enabled"] | true;
     stateManager.setOtaPort500Enabled(en);
     webServerAPI.setOtaServerEnabled(en);
-    sendJsonResponse(200, en ? "{\"success\":true,\"otaPort500Enabled\":true,\"message\":\"OTA Port 500 ENABLED\"}"
-                             : "{\"success\":true,\"otaPort500Enabled\":false,\"message\":\"OTA Port 500 DISABLED\"}");
+    sendJsonP(200, en ? PSTR("{\"success\":true,\"otaPort500Enabled\":true,\"message\":\"OTA Port 500 ENABLED\"}")
+                      : PSTR("{\"success\":true,\"otaPort500Enabled\":false,\"message\":\"OTA Port 500 DISABLED\"}"));
   }
-  else if (strcmp(action, "set_wifi_range") == 0) {
+  else if (strcmp_P(action, PSTR("set_wifi_range")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Administrator can adjust Wi-Fi Area Range.");
+      sendErrorP(403, F("Only Administrator can adjust Wi-Fi Area Range."));
       return;
     }
     int lvl = doc["level"] | (doc["wifiRangeLevel"] | -1);
     if (lvl < WIFI_RANGE_MIN_LEVEL || lvl > WIFI_RANGE_MAX_LEVEL) {
-      sendError(400, "Wi-Fi Range must be between 1 (Very Small Area) and 10 (Max Range).");
+      sendErrorP(400, F("Wi-Fi Range must be between 1 (Very Small Area) and 10 (Max Range)."));
       return;
     }
     stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
@@ -915,20 +932,20 @@ void WebServerAPI::handlePostControl() {
     resp["success"] = true;
     resp["wifiRangeLevel"] = stateManager.getWifiRangeLevel();
     resp["wifiTxPowerDbm"] = serialized(String(stateManager.getWifiTxPowerDbm(), 1));
-    resp["message"] = String("Wi-Fi Area Range set to ") + lvl + "/10 (" + String(stateManager.getWifiTxPowerDbm(), 1) + " dBm)";
+    resp["message"] = String(F("Wi-Fi Area Range set to ")) + lvl + F("/10 (") + String(stateManager.getWifiTxPowerDbm(), 1) + F(" dBm)");
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
   }
-  else if (strcmp(action, "set_silent_mode") == 0) {
+  else if (strcmp_P(action, PSTR("set_silent_mode")) == 0) {
     bool en = doc["enabled"] | (doc["silent"] | false);
     stateManager.setSilentMode(en, requestedBy);
-    sendJsonResponse(200, en ? "{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer muted & stopped immediately\"}"
-                             : "{\"success\":true,\"silentMode\":false,\"message\":\"Silent Mode OFF — Acoustic buzzer active\"}");
+    sendJsonP(200, en ? PSTR("{\"success\":true,\"silentMode\":true,\"message\":\"Silent Mode ON — Buzzer muted & stopped immediately\"}")
+                      : PSTR("{\"success\":true,\"silentMode\":false,\"message\":\"Silent Mode OFF — Acoustic buzzer active\"}"));
   }
-  else if (strcmp(action, "set_wifi_creds") == 0) {
+  else if (strcmp_P(action, PSTR("set_wifi_creds")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator can update Wi-Fi credentials.");
+      sendErrorP(403, F("Only Super Administrator can update Wi-Fi credentials."));
       return;
     }
     WifiCredentials wc;
@@ -938,7 +955,7 @@ void WebServerAPI::handlePostControl() {
     const char* sS = doc["staSsid"] | "";
     const char* sP = doc["staPass"] | "";
     if (strlen(aP) > 0 && strlen(aP) < 8) {
-      sendError(400, "SoftAP password must be at least 8 characters (or leave blank to keep current).");
+      sendErrorP(400, F("SoftAP password must be at least 8 characters (or leave blank to keep current)."));
       return;
     }
     if (strlen(aS) >= 2 && strlen(aS) <= 32) {
@@ -958,36 +975,36 @@ void WebServerAPI::handlePostControl() {
       wc.staPass[sizeof(wc.staPass) - 1] = '\0';
     }
     storageDB.saveWifiCreds(wc);
-    stateManager.addSystemLog("WIFI_CFG", (String("Saved AP=") + wc.apSsid + " STA=" + wc.staSsid).c_str());
+    stateManager.addSystemLog("WIFI_CFG", (String(F("Saved AP=")) + wc.apSsid + F(" STA=") + wc.staSsid).c_str());
     StaticJsonDocument<224> resp;
     resp["success"] = true;
     resp["restarting"] = true;
     resp["apSsid"] = wc.apSsid;
     resp["staSsid"] = wc.staSsid;
-    resp["message"] = String("Wi-Fi saved (AP: ") + wc.apSsid + ", Router: " + wc.staSsid + "). Rebooting ESP8266 to apply...";
+    resp["message"] = String(F("Wi-Fi saved (AP: ")) + wc.apSsid + F(", Router: ") + wc.staSsid + F("). Rebooting ESP8266 to apply...");
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
     delay(120);
     stateManager.safeRestart("APP_WIFI_CFG");
   }
-  else if (strcmp(action, "restart_esp") == 0) {
+  else if (strcmp_P(action, PSTR("restart_esp")) == 0) {
     if (strcmp(userRole, "admin") != 0) {
-      sendError(403, "Only Super Administrator can restart ESP8266.");
+      sendErrorP(403, F("Only Super Administrator can restart ESP8266."));
       return;
     }
-    sendJsonResponse(200, "{\"success\":true,\"restarting\":true,\"message\":\"Restarting ESP8266 cleanly...\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"restarting\":true,\"message\":\"Restarting ESP8266 cleanly...\"}"));
     delay(80);
     stateManager.safeRestart("APP_LOCAL");
   }
   else {
-    sendError(400, "Unknown action");
+    sendErrorP(400, F("Unknown action"));
   }
 }
 
 void WebServerAPI::handleAuthRegister() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing account payload");
+    sendErrorP(400, F("Missing account payload"));
     return;
   }
   StaticJsonDocument<320> doc;
@@ -998,8 +1015,8 @@ void WebServerAPI::handleAuthRegister() {
   const char* status = doc["status"] | "active";
   String err;
   if (storageDB.upsertSyncedUser(username, password, role, status, err)) {
-    stateManager.addSystemLog("USER_SAVE", (String("Saved local account: ") + username).c_str());
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Account saved to ESP8266 Flash\"}");
+    stateManager.addSystemLog("USER_SAVE", (String(F("Saved local account: ")) + username).c_str());
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Account saved to ESP8266 Flash\"}"));
   } else {
     sendError(400, err);
   }
@@ -1007,7 +1024,7 @@ void WebServerAPI::handleAuthRegister() {
 
 void WebServerAPI::handleAuthLogin() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing login credentials");
+    sendErrorP(400, F("Missing login credentials"));
     return;
   }
 
@@ -1023,18 +1040,18 @@ void WebServerAPI::handleAuthLogin() {
     resp["success"] = true;
     resp["username"] = matchedUser.username;
     resp["role"] = matchedUser.role;
-    resp["token"] = String("esp-auth-") + matchedUser.id + "-" + millis();
+    resp["token"] = String(F("esp-auth-")) + matchedUser.id + "-" + millis();
     String out;
     serializeJson(resp, out);
     sendJsonResponse(200, out);
   } else {
-    sendError(401, "Invalid username or password");
+    sendErrorP(401, F("Invalid username or password"));
   }
 }
 
 void WebServerAPI::handleAuthResetPassword() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing reset payload");
+    sendErrorP(400, F("Missing reset payload"));
     return;
   }
 
@@ -1046,12 +1063,7 @@ void WebServerAPI::handleAuthResetPassword() {
 
   String err;
   if (storageDB.resetUserPassword(username, recoveryKey, newPassword, err)) {
-    StaticJsonDocument<128> resp;
-    resp["success"] = true;
-    resp["message"] = "Password reset successfully in ESP8266 database";
-    String out;
-    serializeJson(resp, out);
-    sendJsonResponse(200, out);
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Password reset successfully in ESP8266 database\"}"));
   } else {
     sendError(400, err);
   }
@@ -1059,18 +1071,18 @@ void WebServerAPI::handleAuthResetPassword() {
 
 void WebServerAPI::handleAddRelay() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing payload");
+    sendErrorP(400, F("Missing payload"));
     return;
   }
   StaticJsonDocument<384> doc;
   DeserializationError err = deserializeJson(doc, _server.arg("plain"));
   if (err) {
-    sendError(400, "Invalid JSON");
+    sendErrorP(400, F("Invalid JSON"));
     return;
   }
   const char* callerRole = doc["userRole"] | "";
   if (strcmp(callerRole, "admin") != 0) {
-    sendError(403, "Only Administrator can configure new relays.");
+    sendErrorP(403, F("Only Administrator can configure new relays."));
     return;
   }
 
@@ -1082,7 +1094,7 @@ void WebServerAPI::handleAddRelay() {
 
   String errMsg;
   if (stateManager.addRelay(name, pin, activeLevel, onHours, lockoutDays, errMsg)) {
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay channel added successfully\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay channel added successfully\"}"));
   } else {
     sendError(400, errMsg);
   }
@@ -1090,18 +1102,18 @@ void WebServerAPI::handleAddRelay() {
 
 void WebServerAPI::handleUpdateRelay() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing payload");
+    sendErrorP(400, F("Missing payload"));
     return;
   }
   StaticJsonDocument<384> doc;
   DeserializationError err = deserializeJson(doc, _server.arg("plain"));
   if (err) {
-    sendError(400, "Invalid JSON");
+    sendErrorP(400, F("Invalid JSON"));
     return;
   }
   const char* callerRole = doc["userRole"] | "";
   if (strcmp(callerRole, "admin") != 0) {
-    sendError(403, "Only Administrator can edit relay configurations.");
+    sendErrorP(403, F("Only Administrator can edit relay configurations."));
     return;
   }
 
@@ -1114,7 +1126,7 @@ void WebServerAPI::handleUpdateRelay() {
 
   String errMsg;
   if (stateManager.updateRelay(id, name, pin, activeLevel, onHours, lockoutDays, errMsg)) {
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay updated successfully\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay updated successfully\"}"));
   } else {
     sendError(400, errMsg);
   }
@@ -1122,32 +1134,32 @@ void WebServerAPI::handleUpdateRelay() {
 
 void WebServerAPI::handleDeleteRelay() {
   if (!_server.hasArg("plain")) {
-    sendError(400, "Missing payload");
+    sendErrorP(400, F("Missing payload"));
     return;
   }
   StaticJsonDocument<256> doc;
   deserializeJson(doc, _server.arg("plain"));
   const char* callerRole = doc["userRole"] | "";
   if (strcmp(callerRole, "admin") != 0) {
-    sendError(403, "Only Administrator can remove relay channels.");
+    sendErrorP(403, F("Only Administrator can remove relay channels."));
     return;
   }
 
   uint8_t id = doc["id"] | 0;
   String errMsg;
   if (stateManager.deleteRelay(id, errMsg)) {
-    sendJsonResponse(200, "{\"success\":true,\"message\":\"Relay deleted\"}");
+    sendJsonP(200, PSTR("{\"success\":true,\"message\":\"Relay deleted\"}"));
   } else {
     sendError(400, errMsg);
   }
 }
 
 bool WebServerAPI::extractSessionUser(String& username, String& role) {
-  if (_server.hasHeader("Authorization")) {
-    String auth = _server.header("Authorization");
-    if (auth.startsWith("Bearer ")) {
-      username = "Yash_Gajjar";
-      role = "admin";
+  if (_server.hasHeader(F("Authorization"))) {
+    String auth = _server.header(F("Authorization"));
+    if (auth.startsWith(F("Bearer "))) {
+      username = F("Yash_Gajjar");
+      role = F("admin");
       return true;
     }
   }
@@ -1155,10 +1167,5 @@ bool WebServerAPI::extractSessionUser(String& username, String& role) {
 }
 
 void WebServerAPI::handleNotFound() {
-  String host = _server.hostHeader();
-  // if (host != WiFi.softAPIP().toString()) {
-  //   handleCaptivePortal(); // DISABLED: Prevents mobile device port 80 popup on Wi-Fi connect
-  //   return;
-  // }
-  sendError(404, "Endpoint not found");
+  sendErrorP(404, F("Endpoint not found"));
 }

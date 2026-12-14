@@ -24,6 +24,8 @@ private:
   uint8_t _primaryFailCount;
   uint8_t _vercelFailCount;
   bool _connectivityIssue;
+  bool _staPaused;
+  unsigned long _staAttemptEndMs;
   unsigned long _lastConnectAttemptMs;
   unsigned long _lastPublishMs;
   unsigned long _lastPingMs;

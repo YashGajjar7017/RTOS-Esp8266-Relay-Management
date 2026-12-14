@@ -166,9 +166,9 @@ void StorageDB::seedPredefinedUsers() {
   strncpy(_users[2].created, "2026-11-11", sizeof(_users[2].created) - 1);
 
   Serial.println(F("[DB] Initialized 3-tier user accounts in Flash:"));
-  Serial.printf("[DB] 1. %s (%s) - Master Admin\n", USER1_NAME, USER1_ROLE);
-  Serial.printf("[DB] 2. %s (%s) - Guarded Operator (1-time grant)\n", USER2_NAME, USER2_ROLE);
-  Serial.printf("[DB] 3. %s (%s) - Guest Analytics\n", USER3_NAME, USER3_ROLE);
+  Serial.printf_P(PSTR("[DB] 1. %s (%s) - Master Admin\n"), USER1_NAME, USER1_ROLE);
+  Serial.printf_P(PSTR("[DB] 2. %s (%s) - Guarded Operator (1-time grant)\n"), USER2_NAME, USER2_ROLE);
+  Serial.printf_P(PSTR("[DB] 3. %s (%s) - Guest Analytics\n"), USER3_NAME, USER3_ROLE);
 }
 
 bool StorageDB::loadUsersFromFile() {
@@ -207,7 +207,7 @@ bool StorageDB::loadUsersFromFile() {
     return false; // Force re-seed
   }
 
-  Serial.printf("[DB] Loaded %d user(s) from Flash DB.\n", _userCount);
+  Serial.printf_P(PSTR("[DB] Loaded %d user(s) from Flash DB.\n"), _userCount);
   return true;
 }
 
@@ -258,7 +258,7 @@ bool StorageDB::verifyCredentials(const char* username, const char* password, Us
   for (int i = 0; i < _userCount; i++) {
     if (strcasecmp(_users[i].username, username) == 0 && strcmp(_users[i].password, password) == 0) {
       if (strcasecmp(_users[i].status, "disabled") == 0) {
-        Serial.printf("[AUTH] Login rejected: user '%s' is temporarily suspended/disabled.\n", username);
+        Serial.printf_P(PSTR("[AUTH] Login rejected: user '%s' is temporarily suspended/disabled.\n"), username);
         return false;
       }
       matchedUser = _users[i];
@@ -270,7 +270,7 @@ bool StorageDB::verifyCredentials(const char* username, const char* password, Us
 
 bool StorageDB::setUserStatus(const char* targetUsername, const char* newStatus, const char* adminPassword, String& errorMsg) {
   if (!verifyAdminPassword(adminPassword)) {
-    errorMsg = "Invalid Admin Master Password. Status change unauthorized.";
+    errorMsg = F("Invalid Admin Master Password. Status change unauthorized.");
     return false;
   }
 
@@ -283,23 +283,23 @@ bool StorageDB::setUserStatus(const char* targetUsername, const char* newStatus,
   }
 
   if (targetIndex == -1) {
-    errorMsg = "User not found";
+    errorMsg = F("User not found");
     return false;
   }
 
   strncpy(_users[targetIndex].status, newStatus, sizeof(_users[targetIndex].status) - 1);
   saveUsersToFile();
-  Serial.printf("[DB] User %s status updated to: %s\n", targetUsername, newStatus);
+  Serial.printf_P(PSTR("[DB] User %s status updated to: %s\n"), targetUsername, newStatus);
   return true;
 }
 
 bool StorageDB::resetUserPassword(const char* targetUsername, const char* recoveryKey, const char* newPassword, String& errorMsg) {
   if (!targetUsername || strlen(targetUsername) == 0) {
-    errorMsg = "Target username is required";
+    errorMsg = F("Target username is required");
     return false;
   }
   if (!newPassword || strlen(newPassword) < 4) {
-    errorMsg = "New password must be at least 4 characters";
+    errorMsg = F("New password must be at least 4 characters");
     return false;
   }
 
@@ -313,13 +313,13 @@ bool StorageDB::resetUserPassword(const char* targetUsername, const char* recove
   }
 
   if (targetIndex == -1) {
-    errorMsg = "User account not found";
+    errorMsg = F("User account not found");
     return false;
   }
 
   // Recovery Verification:
   // 1. Hardware Master Recovery PIN: "CYBER-8266-ROOT" or default AP pass "cyber8266"
-  bool hwKeyValid = (recoveryKey && (strcmp(recoveryKey, "CYBER-8266-ROOT") == 0 || strcmp(recoveryKey, "cyber8266") == 0));
+  bool hwKeyValid = (recoveryKey && (strcmp_P(recoveryKey, PSTR("CYBER-8266-ROOT")) == 0 || strcmp_P(recoveryKey, PSTR("cyber8266")) == 0));
   
   // 2. Or Super Admin Password (for non-admin users)
   bool adminKeyValid = (recoveryKey && verifyAdminPassword(recoveryKey));
@@ -327,20 +327,20 @@ bool StorageDB::resetUserPassword(const char* targetUsername, const char* recove
   if (strcmp(_users[targetIndex].role, "admin") == 0) {
     // Admin password can only be reset with Hardware Master Recovery PIN
     if (!hwKeyValid) {
-      errorMsg = "Resetting Super Administrator requires Hardware Master Recovery Key ('CYBER-8266-ROOT')";
+      errorMsg = F("Resetting Super Administrator requires Hardware Master Recovery Key ('CYBER-8266-ROOT')");
       return false;
     }
   } else {
     // Other accounts can be reset with either Admin Password or Hardware Master Recovery Key
     if (!adminKeyValid && !hwKeyValid) {
-      errorMsg = "Invalid Recovery Authorization. Enter Admin Password or Hardware Master PIN.";
+      errorMsg = F("Invalid Recovery Authorization. Enter Admin Password or Hardware Master PIN.");
       return false;
     }
   }
 
   strncpy(_users[targetIndex].password, newPassword, sizeof(_users[targetIndex].password) - 1);
   saveUsersToFile();
-  Serial.printf("[DB] Password for '%s' reset successfully in Flash LittleFS.\n", targetUsername);
+  Serial.printf_P(PSTR("[DB] Password for '%s' reset successfully in Flash LittleFS.\n"), targetUsername);
   return true;
 }
 
@@ -376,26 +376,26 @@ bool StorageDB::createOneTimeRequest(const char* username, const char* action, S
   _oneTimeReq.oneTimeToken[0] = '\0';
 
   requestId = String(_oneTimeReq.requestId);
-  Serial.printf("[AUTH-L2] One-Time Access requested by %s for action '%s' (ReqID: %s)\n", username, action, _oneTimeReq.requestId);
+  Serial.printf_P(PSTR("[AUTH-L2] One-Time Access requested by %s for action '%s' (ReqID: %s)\n"), username, action, _oneTimeReq.requestId);
   return true;
 }
 
 bool StorageDB::approveOneTimeRequest(const char* adminPassword, String& oneTimeToken, String& errorMsg) {
   if (!verifyAdminPassword(adminPassword)) {
-    errorMsg = "Invalid Admin Master Password. Access grant denied.";
+    errorMsg = F("Invalid Admin Master Password. Access grant denied.");
     return false;
   }
 
   if (!_oneTimeReq.active) {
-    errorMsg = "No active request waiting for approval.";
+    errorMsg = F("No active request waiting for approval.");
     return false;
   }
 
   _oneTimeReq.approved = true;
-  snprintf(_oneTimeReq.oneTimeToken, sizeof(_oneTimeReq.oneTimeToken), "1time-%lu-%04x", millis(), (uint16_t)random(0xFFFF));
+  snprintf_P(_oneTimeReq.oneTimeToken, sizeof(_oneTimeReq.oneTimeToken), PSTR("1time-%lu-%04x"), millis(), (uint16_t)random(0xFFFF));
   oneTimeToken = String(_oneTimeReq.oneTimeToken);
 
-  Serial.printf("[AUTH-L2] Admin approved 1-time grant for %s. Issued Token: %s\n", _oneTimeReq.username, _oneTimeReq.oneTimeToken);
+  Serial.printf_P(PSTR("[AUTH-L2] Admin approved 1-time grant for %s. Issued Token: %s\n"), _oneTimeReq.username, _oneTimeReq.oneTimeToken);
   return true;
 }
 
@@ -403,7 +403,7 @@ bool StorageDB::consumeOneTimeToken(const char* token) {
   if (_oneTimeReq.active && _oneTimeReq.approved) {
     if (strcmp(_oneTimeReq.oneTimeToken, token) == 0) {
       // Token is valid! Destroy session immediately
-      Serial.printf("[AUTH-L2] Consumed 1-time token '%s'. Session destroyed immediately.\n", token);
+      Serial.printf_P(PSTR("[AUTH-L2] Consumed 1-time token '%s'. Session destroyed immediately.\n"), token);
       memset(&_oneTimeReq, 0, sizeof(_oneTimeReq));
       _oneTimeReq.active = false;
       return true;
@@ -413,7 +413,7 @@ bool StorageDB::consumeOneTimeToken(const char* token) {
 }
 
 void StorageDB::rejectOneTimeRequest() {
-  Serial.printf("[AUTH-L2] One-time request %s was rejected/dismissed by Admin.\n", _oneTimeReq.requestId);
+  Serial.printf_P(PSTR("[AUTH-L2] One-time request %s was rejected/dismissed by Admin.\n"), _oneTimeReq.requestId);
   memset(&_oneTimeReq, 0, sizeof(_oneTimeReq));
   _oneTimeReq.active = false;
 }
@@ -970,13 +970,13 @@ bool StorageDB::registerUserWithAdminApproval(const char* username, const char* 
   _userCount++;
 
   saveUsersToFile();
-  Serial.printf("[DB] Authorized and enrolled user: %s (Role: %s)\n", username, role);
+  Serial.printf_P(PSTR("[DB] Authorized and enrolled user: %s (Role: %s)\n"), username, role);
   return true;
 }
 
 bool StorageDB::upsertSyncedUser(const char* username, const char* password, const char* role, const char* status, String& errorMsg) {
   if (!username || strlen(username) < 2) {
-    errorMsg = "Username required";
+    errorMsg = F("Username required");
     return false;
   }
   for (int i = 0; i < _userCount; i++) {
@@ -995,7 +995,7 @@ bool StorageDB::upsertSyncedUser(const char* username, const char* password, con
     }
   }
   if (_userCount >= MAX_USERS) {
-    errorMsg = "User database full";
+    errorMsg = F("User database full");
     return false;
   }
   uint8_t nextId = 1;
@@ -1023,12 +1023,12 @@ bool StorageDB::deleteUser(uint8_t id, String& errorMsg) {
   }
 
   if (targetIndex == -1) {
-    errorMsg = "User not found";
+    errorMsg = F("User not found");
     return false;
   }
 
   if (strcmp(_users[targetIndex].username, USER1_NAME) == 0) {
-    errorMsg = "Cannot delete Super Administrator (Yash_Gajjar)";
+    errorMsg = F("Cannot delete Super Administrator (Yash_Gajjar)");
     return false;
   }
 
@@ -1038,7 +1038,7 @@ bool StorageDB::deleteUser(uint8_t id, String& errorMsg) {
   _userCount--;
 
   saveUsersToFile();
-  Serial.printf("[DB] Deleted user ID: %d\n", id);
+  Serial.printf_P(PSTR("[DB] Deleted user ID: %d\n"), id);
   return true;
 }
 

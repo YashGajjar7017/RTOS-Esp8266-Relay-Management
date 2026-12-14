@@ -384,7 +384,7 @@ void StateManager::addSystemLog(const char* tag, const char* msg) {
     sanitizeLogText(tag, _systemLogs[MAX_SYSTEM_LOGS - 1].tag, sizeof(_systemLogs[MAX_SYSTEM_LOGS - 1].tag));
     sanitizeLogText(msg, _systemLogs[MAX_SYSTEM_LOGS - 1].msg, sizeof(_systemLogs[MAX_SYSTEM_LOGS - 1].msg));
   }
-  Serial.printf("[SYSLOG][%s] %s\n", tag, msg);
+  Serial.printf_P(PSTR("[SYSLOG][%s] %s\n"), tag, msg);
 }
 
 void StateManager::begin() {
@@ -528,7 +528,7 @@ void StateManager::begin() {
     }
   }
 
-  Serial.printf("[STATE] Multi-Relay Manager online (%d configured relays). Buzzer initialized on D8.\n", _relayCount);
+  Serial.printf_P(PSTR("[STATE] Multi-Relay Manager online (%d configured relays). Buzzer initialized on D8.\n"), _relayCount);
 }
 
 void StateManager::applyRelayHardware(int index, bool active) {
@@ -541,7 +541,7 @@ void StateManager::applyRelayHardware(int index, bool active) {
     digitalWrite(_relays[index].pin, active ? _relays[index].activeLevel : (!_relays[index].activeLevel));
   }
 
-  Serial.printf("[HW] Relay %d (%s) Pin %d set to %s\n", 
+  Serial.printf_P(PSTR("[HW] Relay %d (%s) Pin %d set to %s\n"), 
     _relays[index].id, _relays[index].name, _relays[index].pin, active ? "ENERGIZED (ON)" : "OFF");
 
   if (prevState != active) {
@@ -780,14 +780,14 @@ void StateManager::setWifiRangeLevel(uint8_t level, const char* source) {
   markPersistPending();
 
   float dbm = getWifiTxPowerDbm();
-  Serial.printf("[WIFI_RANGE] Range set to %u/10 (%.1f dBm) by %s\n", _wifiRangeLevel, dbm, source ? source : "APP");
+  Serial.printf_P(PSTR("[WIFI_RANGE] Range set to %u/10 (%.1f dBm) by %s\n"), _wifiRangeLevel, dbm, source ? source : "APP");
   addSystemLog("WIFI_RANGE", (String("Area ") + _wifiRangeLevel + "/10 (" + String(dbm, 1) + " dBm)").c_str());
 }
 
 void StateManager::safeRestart(const char* source) {
   addSystemLog("REBOOT", (String("Controlled ESP8266 restart requested by ") + (source ? source : "CMD")).c_str());
   persistAllRelays();
-  Serial.printf("[SYS] Safe Restart triggered by %s -> Rebooting...\n", source ? source : "CMD");
+  Serial.printf_P(PSTR("[SYS] Safe Restart triggered by %s -> Rebooting...\n"), source ? source : "CMD");
   delay(80);
   ESP.restart();
 }
@@ -805,7 +805,7 @@ void StateManager::safeShutdown(const char* source) {
   }
   _targetEndEpoch = 0;
   persistAllRelays();
-  Serial.printf("[SYS] Safe Shutdown triggered by %s -> All relays OFF, Flash saved, entering DeepSleep...\n",
+  Serial.printf_P(PSTR("[SYS] Safe Shutdown triggered by %s -> All relays OFF, Flash saved, entering DeepSleep...\n"),
     source ? source : "CMD");
   WiFi.softAPdisconnect(true);
   WiFi.disconnect(true);
@@ -848,7 +848,7 @@ void StateManager::setSilentMode(bool silent, const char* source) {
   markPersistPending();
   addSystemLog("SILENT_MODE", silent ? (String("Buzzer SILENT ON by ") + (source ? source : "APP")).c_str()
                                      : (String("Buzzer SOUND ON by ") + (source ? source : "APP")).c_str());
-  Serial.printf("[BUZZER] Silent Mode -> %s (%s)\n", silent ? "MUTED" : "ACTIVE", source ? source : "APP");
+  Serial.printf_P(PSTR("[BUZZER] Silent Mode -> %s (%s)\n"), silent ? "MUTED" : "ACTIVE", source ? source : "APP");
 }
 
 void StateManager::updateWatchdog() {
@@ -860,37 +860,22 @@ void StateManager::updateWatchdog() {
   }
 
   unsigned long nowMs = millis();
-  // Software Heap Floor Watchdog: protect against fragmentation exhaustion
-  if (heapNow < MIN_SAFE_HEAP_BYTES) {
-    if (_lowHeapSinceMs == 0) {
+  // Software Heap Floor Monitor: log once per 60s if critically low without triggering disruptive reboots!
+  // Hardware WDT (8s) handles actual freezes; CloudClient handles the 1-hour router connectivity check cleanly.
+  if (heapNow < 3600U) {
+    if (_lowHeapSinceMs == 0 || (nowMs - _lowHeapSinceMs) >= 60000UL) {
       _lowHeapSinceMs = nowMs;
-    } else if (nowMs - _lowHeapSinceMs > 3000UL) {
-      addSystemLog("WDT_HEAP", "Low heap threshold breached -> persisting state & safe reboot");
-      persistAllRelays();
-      delay(80);
-      ESP.restart();
+      addSystemLog("WDT_HEAP", "Low heap warning (<3.6KB) -> throttling background polling cleanly");
     }
   } else {
     _lowHeapSinceMs = 0;
   }
 
-  // Network STA Watchdog: auto-recover if Wi-Fi STA stalls >120s AND no SoftAP phone is actively browsing
-  #if ENABLE_INTERNET_WIFI
-  if (strlen(WIFI_STA_SSID) > 0 && strcmp(WIFI_STA_SSID, "Home_WiFi_Name") != 0) {
-    if (WiFi.status() == WL_CONNECTED) {
-      _wifiDownSinceMs = 0;
-    } else if (WiFi.softAPgetStationNum() == 0 && ESP.getFreeHeap() > 9500) {
-      if (_wifiDownSinceMs == 0) {
-        _wifiDownSinceMs = nowMs;
-      } else if (nowMs - _wifiDownSinceMs > 120000UL) {
-        _wifiDownSinceMs = nowMs;
-        _wdtRecoveries++;
-        addSystemLog("WDT_WIFI", "Wi-Fi STA stall detected -> Watchdog triggering reconnect");
-        WiFi.reconnect();
-      }
-    }
+  if (WiFi.status() == WL_CONNECTED) {
+    _wifiDownSinceMs = 0;
+  } else if (_wifiDownSinceMs == 0) {
+    _wifiDownSinceMs = nowMs;
   }
-  #endif
 }
 
 void StateManager::syncDateTime(uint32_t epochSec, int32_t tzOffsetSec, const char* source) {
@@ -1233,7 +1218,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           snprintf(_scheduleNote, sizeof(_scheduleNote), "Cooldown Complete -> Switch ON/OFF Allowed");
         }
       }
-      Serial.printf("[STATE] Relay %d (%s) ---> Transitioned to IDLE (Ready for switch).\n", 
+      Serial.printf_P(PSTR("[STATE] Relay %d (%s) ---> Transitioned to IDLE (Ready for switch).\n"), 
         _relays[index].id, _relays[index].name);
       break;
 
@@ -1256,7 +1241,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           snprintf(_scheduleNote, sizeof(_scheduleNote), "Relay ON for %.1fh countdown", _relays[index].onHours);
         }
       }
-      Serial.printf("[STATE] Relay %d (%s) ---> Transitioned to RELAY_ON for %u seconds (%.1f h).\n", 
+      Serial.printf_P(PSTR("[STATE] Relay %d (%s) ---> Transitioned to RELAY_ON for %u seconds (%.1f h).\n"), 
         _relays[index].id, _relays[index].name, _relays[index].totalOnSec, _relays[index].onHours);
       break;
 
@@ -1279,7 +1264,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           ? "Relay OFF -> Ready (Auto-Schedule Armed)"
           : "Relay OFF -> Ready (Lockdown Disabled)");
       }
-      Serial.printf("[STATE] Relay %d (%s) ---> Returned to IDLE (Lockdown commented/disabled).\n",
+      Serial.printf_P(PSTR("[STATE] Relay %d (%s) ---> Returned to IDLE (Lockdown commented/disabled).\n"),
         _relays[index].id, _relays[index].name);
       break;
 #else
@@ -1349,7 +1334,7 @@ void StateManager::transitionRelayTo(int index, SystemMode newMode) {
           }
         }
       }
-      Serial.printf("[STATE] Relay %d (%s) ---> Transitioned to LOCKOUT/OFF for %u seconds.\n", 
+      Serial.printf_P(PSTR("[STATE] Relay %d (%s) ---> Transitioned to LOCKOUT/OFF for %u seconds.\n"), 
         _relays[index].id, _relays[index].name, _relays[index].lockoutRemainingSec);
 #endif
       break;
@@ -2135,7 +2120,7 @@ void StateManager::getDayAllocationSummary(char* outBuf, size_t maxLen) const {
 }
 
 String StateManager::getStatusJson(const char* currentUsername, const char* userRole, bool includeLogs) {
-  DynamicJsonDocument doc(2560);
+  DynamicJsonDocument doc(2048);
 
   // Primary Channel 1 telemetry for legacy UI & cloud compatibility
   doc["mode"] = getRelayModeString(1);
@@ -2413,10 +2398,11 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
     }
   }
 
-  // Recent 10 Calendar entries (Day, Hours Run, Over-Usage, Cycles, Authors) for Cloud & Local sync
+  // Recent calendar entries (skip or trim under tight heap to guarantee AP HTTP stability)
   JsonArray calArr = doc.createNestedArray("calendar");
   int calCount = storageDB.getCalendarCount();
-  int calStart = (calCount > 10) ? (calCount - 10) : 0;
+  int maxCal = (ESP.getFreeHeap() < 7500) ? 4 : 8;
+  int calStart = (calCount > maxCal) ? (calCount - maxCal) : 0;
   for (int i = calStart; i < calCount; i++) {
     const DailyCalendarEntry* ce = storageDB.getCalendarEntry(i);
     if (ce) {
@@ -2431,13 +2417,13 @@ String StateManager::getStatusJson(const char* currentUsername, const char* user
   }
 
   String output;
-  output.reserve(1900);
+  output.reserve(1500);
   serializeJson(doc, output);
   return output;
 }
 
 String StateManager::getCloudStatusJson(bool includeUsers) {
-  DynamicJsonDocument doc(includeUsers ? 1536 : 1280);
+  DynamicJsonDocument doc(includeUsers ? 1408 : 1152);
 
   doc["mode"] = getRelayModeString(1);
   doc["lockdownEnabled"] = (bool)ENABLE_LOCKDOWN_COOLDOWN;

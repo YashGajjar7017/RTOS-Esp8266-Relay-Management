@@ -15,6 +15,8 @@ CloudClient::CloudClient() :
   _primaryFailCount(0),
   _vercelFailCount(0),
   _connectivityIssue(false),
+  _staPaused(false),
+  _staAttemptEndMs(22000UL),
   _lastConnectAttemptMs(0),
   _lastPublishMs(0),
   _lastPingMs(0),
@@ -26,8 +28,8 @@ CloudClient::CloudClient() :
 
 void CloudClient::begin() {
   #if MQTT_ENABLED
-    Serial.printf("[CLOUD-MQTT] Alternate Worldwide Cloud ready (%s:%d)\n", MQTT_BROKER_PRIMARY, MQTT_BROKER_PORT);
-    stateManager.addSystemLog("CLOUD_INIT", (String("MQTT Cloud ready: ") + MQTT_BROKER_PRIMARY).c_str());
+    Serial.printf_P(PSTR("[CLOUD-MQTT] Alternate Worldwide Cloud ready (%s:%d)\n"), MQTT_BROKER_PRIMARY, MQTT_BROKER_PORT);
+    stateManager.addSystemLog("CLOUD_INIT", (String(F("MQTT Cloud ready: ")) + MQTT_BROKER_PRIMARY).c_str());
   #endif
 }
 
@@ -47,14 +49,14 @@ bool CloudClient::connectMqtt() {
   if (ESP.getFreeHeap() < 8000) return false;
   _tcp.stop();
 
-  // Always prefer Primary broker (hivemq) to prevent split-brain with App; fall back only after 2 consecutive primary failures
+  // Always prefer Primary broker (emqx, matching app.js) to prevent split-brain; fall back after 2 failures
   if (_primaryFailCount < 2) {
     _useFallback = false;
   }
   const char* broker = _useFallback ? MQTT_BROKER_FALLBACK : MQTT_BROKER_PRIMARY;
-  _tcp.setTimeout(900);
+  _tcp.setTimeout(600);
   if (!_tcp.connect(broker, MQTT_BROKER_PORT)) {
-    Serial.printf("[CLOUD-MQTT] TCP connect failed to %s:%d\n", broker, MQTT_BROKER_PORT);
+    Serial.printf_P(PSTR("[CLOUD-MQTT] TCP connect failed to %s:%d\n"), broker, MQTT_BROKER_PORT);
     if (!_useFallback) {
       _primaryFailCount++;
       if (_primaryFailCount >= 2) _useFallback = true;
@@ -68,9 +70,9 @@ bool CloudClient::connectMqtt() {
 
   String mac = WiFi.macAddress();
   mac.replace(":", "");
-  String clientId = "av_esp_" + mac + "_" + String((uint32_t)(millis() & 0xFFFF), HEX);
-  String lwtTopic = String(MQTT_TOPIC_PREFIX) + "/lwt";
-  String lwtMsg = String("{\"online\":false,\"connectionLost\":true,\"device\":\"") + DEVICE_NAME + "\",\"reason\":\"MQTT_LWT_ESP_DISCONNECTED\"}";
+  String clientId = String(F("av_esp_")) + mac + "_" + String((uint32_t)(millis() & 0xFFFF), HEX);
+  String lwtTopic = String(F(MQTT_TOPIC_PREFIX)) + F("/lwt");
+  String lwtMsg = String(F("{\"online\":false,\"connectionLost\":true,\"device\":\"")) + DEVICE_NAME + F("\",\"reason\":\"MQTT_LWT_ESP_DISCONNECTED\"}");
 
   // Build MQTT 3.1.1 CONNECT packet WITH Last Will & Testament (LWT Flag 0x04 | Retain 0x20 | Clean 0x02 = 0x26)
   uint8_t varHeader[10] = {
@@ -102,11 +104,11 @@ bool CloudClient::connectMqtt() {
   writeLenStr(lwtMsg);
   _tcp.flush();
 
-  // Wait briefly for CONNACK while keeping SoftAP HTTP server responsive (prevents AP 10s disconnect!)
+  // Wait briefly for CONNACK (non-reentrant: let rtosScheduler run WebServer cleanly on return)
   unsigned long waitStart = millis();
-  while (_tcp.available() < 4 && (millis() - waitStart) < 1800) {
-    webServerAPI.handleClient();
-    delay(5);
+  while (_tcp.available() < 4 && (millis() - waitStart) < 1200) {
+    ESP.wdtFeed();
+    delay(4);
   }
   if (_tcp.available() < 4) {
     _tcp.stop();
@@ -127,26 +129,25 @@ bool CloudClient::connectMqtt() {
   _lastRxMs = millis();
   _lastPingMs = millis();
 
-  String cmdTopic = String(MQTT_TOPIC_PREFIX) + "/cmd";
+  String cmdTopic = String(F(MQTT_TOPIC_PREFIX)) + F("/cmd");
   mqttSubscribe(cmdTopic.c_str());
   _tcp.flush();
-  // Drain immediate SUBACK if already arriving so keepalive RX clock starts verified
   unsigned long subWait = millis();
-  while (_tcp.available() == 0 && (millis() - subWait) < 80) {
-    webServerAPI.handleClient();
+  while (_tcp.available() == 0 && (millis() - subWait) < 60) {
+    ESP.wdtFeed();
     delay(2);
   }
   handleIncoming();
 
-  Serial.printf("[CLOUD-MQTT] Connected & subscribed on %s!\n", broker);
-  stateManager.addSystemLog("MQTT_OK", (String("Worldwide Cloud ONLINE (") + broker + ")").c_str());
+  Serial.printf_P(PSTR("[CLOUD-MQTT] Connected & subscribed on %s!\n"), broker);
+  stateManager.addSystemLog("MQTT_OK", (String(F("Worldwide Cloud ONLINE (")) + broker + ")").c_str());
   if (!stateManager.isAckVerified()) {
     stateManager.setAckVerified(true);
     stateManager.soundAckBuzzer();
   }
 
   // Clear LWT offline flag by publishing ONLINE ACK to <prefix>/lwt (retained), then trigger clean non-retained telemetry on next tick
-  String onlineAck = String("{\"online\":true,\"connectionLost\":false,\"device\":\"") + DEVICE_NAME + "\"}";
+  String onlineAck = String(F("{\"online\":true,\"connectionLost\":false,\"device\":\"")) + DEVICE_NAME + F("\"}");
   mqttPublish(lwtTopic.c_str(), onlineAck, true);
 
   _lastPublishMs = 0;
@@ -189,7 +190,7 @@ bool CloudClient::mqttPublish(const char* topic, const String& payload, bool ret
   if (_tcp.write(tLenBuf, 2) != 2) return false;
   if (_tcp.write((const uint8_t*)topic, tLen) != tLen) return false;
 
-  // Stream payload in small chunks with brief LwIP yield retries so AP traffic never falsely kills MQTT
+  // Stream payload in chunks with LwIP send-buffer patience (no re-entrant handleClient calls)
   const uint8_t* ptr = (const uint8_t*)payload.c_str();
   size_t sent = 0;
   uint8_t zeroRetries = 0;
@@ -199,15 +200,15 @@ bool CloudClient::mqttPublish(const char* topic, const String& payload, bool ret
     size_t written = _tcp.write(ptr + sent, chunk);
     if (written == 0) {
       zeroRetries++;
-      if (zeroRetries > 6) break;
-      webServerAPI.handleClient();
+      if (zeroRetries > 40) break; // Up to ~160ms for LwIP TCP_SND_BUF drain across AP/STA radio share
+      ESP.wdtFeed();
       delay(4);
       yield();
       continue;
     }
     zeroRetries = 0;
     sent += written;
-    webServerAPI.handleClient();
+    ESP.wdtFeed();
     yield();
   }
   _tcp.flush();
@@ -228,12 +229,12 @@ void CloudClient::sendPingReq() {
 
 void CloudClient::publishTelemetryNow() {
   if (!_mqttConnected || !_tcp.connected()) return;
-  if (ESP.getFreeHeap() < 5200) return;
+  if (ESP.getFreeHeap() < 6000) return;
   bool dirty = stateManager.hasTelemetryDirty();
   // Compact <1.0 KB Cloud JSON (dirty/command packets retain + include users; 6s heartbeats run lean non-retained)
   String json = stateManager.getCloudStatusJson(dirty);
   if (json.length() == 0) return;
-  String topic = String(MQTT_TOPIC_PREFIX) + "/telemetry";
+  String topic = String(F(MQTT_TOPIC_PREFIX)) + F("/telemetry");
   if (!mqttPublish(topic.c_str(), json, dirty)) {
     Serial.println(F("[CLOUD-MQTT] Telemetry publish failed -> Resetting socket for clean reconnect"));
     _mqttConnected = false;
@@ -249,13 +250,13 @@ void CloudClient::sendNtfyPushAlert(const char* msg) {
   WiFiClient client;
   HTTPClient http;
   http.setTimeout(1000);
-  String url = String("http://") + NTFY_ALERT_HOST + "/" + NTFY_ALERT_TOPIC;
+  String url = String(F("http://")) + F(NTFY_ALERT_HOST) + "/" + F(NTFY_ALERT_TOPIC);
   if (http.begin(client, url)) {
-    http.addHeader("Title", "ALERT: ESP8266 Suspicious Activity");
-    http.addHeader("Priority", "urgent");
-    http.addHeader("Tags", "rotating_light,warning");
+    http.addHeader(F("Title"), F("ALERT: ESP8266 Suspicious Activity"));
+    http.addHeader(F("Priority"), F("urgent"));
+    http.addHeader(F("Tags"), F("rotating_light,warning"));
     int code = http.POST(String(msg));
-    Serial.printf("[NTFY] Multi-phone push alert HTTP=%d\n", code);
+    Serial.printf_P(PSTR("[NTFY] Multi-phone push alert HTTP=%d\n"), code);
     http.end();
   }
 }
@@ -274,16 +275,17 @@ void CloudClient::probeVercelToken() {
     return;
   }
   // Protect ESP8266 heap from HTTPClient allocations while SoftAP / MQTT bursts are active
-  if (ESP.getFreeHeap() < 11500) {
+  if (ESP.getFreeHeap() < 9500) {
     return;
   }
-  String tok = String("av_") + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);
+  String tok = String(F("av_")) + String(millis(), HEX) + "_" + String((uint16_t)random(0xFFFF), HEX);
   WiFiClient client;
+  client.setTimeout(1500);
   HTTPClient http;
   http.setReuse(false);
   http.setTimeout(1500);
-  String url = String("http://") + VERCEL_SERVER_HOST + "/api/heartbeat?token=" + tok +
-               "&device=" + DEVICE_NAME + "&rssi=" + String(WiFi.RSSI()) + "&up=" + String(stateManager.getUptime());
+  String url = String(F("http://")) + F(VERCEL_SERVER_HOST) + F("/api/heartbeat?token=") + tok +
+               F("&device=") + DEVICE_NAME + F("&rssi=") + String(WiFi.RSSI()) + F("&up=") + String(stateManager.getUptime());
   int code = -1;
   if (http.begin(client, url)) {
     code = http.GET();
@@ -298,7 +300,7 @@ void CloudClient::probeVercelToken() {
     _connectivityIssue = false;
   } else {
     if (_vercelFailCount < 250) _vercelFailCount++;
-    Serial.printf("[VERCEL] Token probe failed (#%u, http=%d)\n", _vercelFailCount, code);
+    Serial.printf_P(PSTR("[VERCEL] Token probe failed (#%u, http=%d)\n"), _vercelFailCount, code);
     if (_vercelFailCount >= 3) {
       if (!_connectivityIssue) {
         _connectivityIssue = true;
@@ -314,7 +316,7 @@ static bool waitForTcpData(WiFiClient& tcp, uint16_t timeoutMs) {
   while (tcp.available() == 0) {
     if (!tcp.connected()) return false;
     if ((millis() - startMs) >= timeoutMs) return false;
-    webServerAPI.handleClient();
+    ESP.wdtFeed();
     delay(1);
   }
   return true;
@@ -348,7 +350,7 @@ void CloudClient::handleIncoming() {
       if (remLen < 2 || remLen > 2048) {
         while (remLen-- > 0 && _tcp.available()) {
           _tcp.read();
-          if ((remLen & 0x3F) == 0) { webServerAPI.handleClient(); yield(); }
+          if ((remLen & 0x3F) == 0) { ESP.wdtFeed(); yield(); }
         }
         continue;
       }
@@ -426,50 +428,50 @@ void CloudClient::processCommandPayload(const String& payload) {
   static char lastCmdAction[28] = "";
   if (cmdId && strlen(cmdId) > 0) {
     if (strcmp(cmdId, lastCmdId) == 0) {
-      Serial.printf("[CLOUD-MQTT] Ignored duplicate cmdId %s (%s)\n", cmdId, action);
+      Serial.printf_P(PSTR("[CLOUD-MQTT] Ignored duplicate cmdId %s (%s)\n"), cmdId, action);
       return;
     }
     strncpy(lastCmdId, cmdId, sizeof(lastCmdId) - 1);
     lastCmdId[sizeof(lastCmdId) - 1] = '\0';
-  } else if (cmdTs > 1700000000UL && strcmp(action, "PING_ACK") != 0 && strcmp(action, "CHECK_ACK") != 0) {
+  } else if (cmdTs > 1700000000UL && strcmp_P(action, PSTR("PING_ACK")) != 0 && strcmp_P(action, PSTR("CHECK_ACK")) != 0) {
     if (cmdTs == lastCmdTs && strcmp(action, lastCmdAction) == 0) {
-      Serial.printf("[CLOUD-MQTT] Ignored duplicate command %s (ts=%u)\n", action, cmdTs);
+      Serial.printf_P(PSTR("[CLOUD-MQTT] Ignored duplicate command %s (ts=%u)\n"), action, cmdTs);
       return;
     }
     lastCmdTs = cmdTs;
     strncpy(lastCmdAction, action, sizeof(lastCmdAction) - 1);
     lastCmdAction[sizeof(lastCmdAction) - 1] = '\0';
   }
-  if (cmdTs > 1700000000UL && (strcmp(action, "EXTRA_TIME") == 0 || strcmp(action, "GRANT_EXTRA_TIME") == 0)) {
+  if (cmdTs > 1700000000UL && (strcmp_P(action, PSTR("EXTRA_TIME")) == 0 || strcmp_P(action, PSTR("GRANT_EXTRA_TIME")) == 0)) {
     if (stateManager.isTimeSynced() && (stateManager.getCurrentEpoch() > cmdTs + 300UL)) {
-      Serial.printf("[CLOUD-MQTT] Ignored stale EXTRA_TIME (age=%us)\n", stateManager.getCurrentEpoch() - cmdTs);
+      Serial.printf_P(PSTR("[CLOUD-MQTT] Ignored stale EXTRA_TIME (age=%us)\n"), stateManager.getCurrentEpoch() - cmdTs);
       return;
     }
   }
 
-  Serial.printf("[CLOUD-MQTT] Command RX: %s from %s\n", action, requestedBy);
+  Serial.printf_P(PSTR("[CLOUD-MQTT] Command RX: %s from %s\n"), action, requestedBy);
 
-  if (strcmp(action, "SYNC_TIME") == 0) {
+  if (strcmp_P(action, PSTR("SYNC_TIME")) == 0) {
     uint32_t epoch = doc["epoch"] | 0;
     int32_t tzOffsetSec = doc["tzOffsetSec"] | 19800;
     if (epoch > 1700000000UL) {
       stateManager.syncDateTime(epoch, tzOffsetSec, requestedBy);
     }
-  } else if (strcmp(action, "TRIGGER") == 0) {
+  } else if (strcmp_P(action, PSTR("TRIGGER")) == 0) {
     stateManager.triggerRelay(relayId, requestedBy, oneTimeToken);
-  } else if (strcmp(action, "CANCEL") == 0) {
+  } else if (strcmp_P(action, PSTR("CANCEL")) == 0) {
     stateManager.cancelRelay(relayId, requestedBy);
     stateManager.recordAuthorActivity(requestedBy, false);
-  } else if (strcmp(action, "RESTART") == 0 || strcmp(action, "RESTART_RELAY") == 0) {
+  } else if (strcmp_P(action, PSTR("RESTART")) == 0 || strcmp_P(action, PSTR("RESTART_RELAY")) == 0) {
     stateManager.restartRelay(relayId, requestedBy);
-  } else if (strcmp(action, "TOGGLE") == 0) {
+  } else if (strcmp_P(action, PSTR("TOGGLE")) == 0) {
     stateManager.toggleRelay(relayId, requestedBy);
-  } else if (strcmp(action, "RESET_LOCKOUT") == 0) {
+  } else if (strcmp_P(action, PSTR("RESET_LOCKOUT")) == 0) {
     stateManager.resetRelayLockout(relayId, requestedBy);
-  } else if (strcmp(action, "SILENCE_SIREN") == 0 || strcmp(action, "STOP_SIREN") == 0) {
+  } else if (strcmp_P(action, PSTR("SILENCE_SIREN")) == 0 || strcmp_P(action, PSTR("STOP_SIREN")) == 0) {
     stateManager.stopSiren();
     stateManager.clearPendingAlert();
-  } else if (strcmp(action, "EXTRA_TIME") == 0 || strcmp(action, "GRANT_EXTRA_TIME") == 0) {
+  } else if (strcmp_P(action, PSTR("EXTRA_TIME")) == 0 || strcmp_P(action, PSTR("GRANT_EXTRA_TIME")) == 0) {
     uint16_t mins = doc["minutes"] | 0;
     if (mins == 0 && doc.containsKey("hours")) {
       float hrs = doc["hours"] | 0.0f;
@@ -477,11 +479,11 @@ void CloudClient::processCommandPayload(const String& payload) {
     }
     const char* reason = doc["reason"] | "Out of Battery Emergency";
     stateManager.grantExtraTime(mins > 0 ? mins : 180, requestedBy, reason);
-  } else if (strcmp(action, "START_EXTRA_TIME") == 0) {
+  } else if (strcmp_P(action, PSTR("START_EXTRA_TIME")) == 0) {
     stateManager.triggerExtraTime(requestedBy);
-  } else if (strcmp(action, "VIRTUAL_TOUCH") == 0) {
+  } else if (strcmp_P(action, PSTR("VIRTUAL_TOUCH")) == 0) {
     stateManager.triggerVirtualTouch(requestedBy);
-  } else if (strcmp(action, "SET_EXTRA_TIME") == 0 || strcmp(action, "REDUCE_EXTRA_TIME") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_EXTRA_TIME")) == 0 || strcmp_P(action, PSTR("REDUCE_EXTRA_TIME")) == 0) {
     int mins = doc["minutes"] | -1;
     if (mins < 0 && doc.containsKey("hours")) {
       mins = (int)((doc["hours"] | 0.0f) * 60.0f);
@@ -489,38 +491,38 @@ void CloudClient::processCommandPayload(const String& payload) {
     if (mins >= 0) {
       stateManager.setExtraTime((uint16_t)mins, requestedBy);
     }
-  } else if (strcmp(action, "CLEAR_EXTRA_TIME") == 0) {
+  } else if (strcmp_P(action, PSTR("CLEAR_EXTRA_TIME")) == 0) {
     stateManager.clearExtraTime(requestedBy, true);
-  } else if (strcmp(action, "EXTEND") == 0) {
+  } else if (strcmp_P(action, PSTR("EXTEND")) == 0) {
     int extraMinutes = doc["minutes"] | (doc["seconds"] | 0) / 60;
     if (extraMinutes <= 0) extraMinutes = 15;
     stateManager.extendRelayTimer(relayId, (uint32_t)extraMinutes * 60);
-  } else if (strcmp(action, "SET_USER_STATUS") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_USER_STATUS")) == 0) {
     const char* target = doc["targetUsername"] | "";
     const char* status = doc["status"] | "disabled";
     const char* adminPass = doc["adminPassword"] | "";
     String e;
     storageDB.setUserStatus(target, status, adminPass, e);
-  } else if (strcmp(action, "RESET_PASSWORD") == 0) {
+  } else if (strcmp_P(action, PSTR("RESET_PASSWORD")) == 0) {
     const char* target = doc["targetUsername"] | (doc["targetUser"] | "");
     const char* authKey = doc["authKey"] | "";
     const char* newPassword = doc["newPassword"] | "";
     String e;
     storageDB.resetUserPassword(target, authKey, newPassword, e);
-  } else if (strcmp(action, "ISSUE_OTP") == 0 || strcmp(action, "AUTH_OTP") == 0) {
+  } else if (strcmp_P(action, PSTR("ISSUE_OTP")) == 0 || strcmp_P(action, PSTR("AUTH_OTP")) == 0) {
     const char* otpUser = doc["targetUser"] | (doc["username"] | "");
     const char* otpCode = doc["otp"] | "";
     if (storageDB.issueOtpForUser(otpUser, otpCode)) {
-      stateManager.addSystemLog("AUTH_OTP", (String("Cloud OTP active for ") + otpUser).c_str());
+      stateManager.addSystemLog("AUTH_OTP", (String(F("Cloud OTP active for ")) + otpUser).c_str());
     }
-  } else if (strcmp(action, "PING_ACK") == 0) {
+  } else if (strcmp_P(action, PSTR("PING_ACK")) == 0) {
     stateManager.setAckVerified(true);
     stateManager.setTelemetryDirty();
-  } else if (strcmp(action, "CHECK_ACK") == 0 || strcmp(action, "SOUND_ACK") == 0) {
+  } else if (strcmp_P(action, PSTR("CHECK_ACK")) == 0 || strcmp_P(action, PSTR("SOUND_ACK")) == 0) {
     stateManager.soundAckBuzzer();
     stateManager.setAckVerified(true);
     stateManager.addSystemLog("ACK_CLOUD", "MQTT Cloud verified ACK handshake. 3-beep buzzer fired.");
-  } else if (strcmp(action, "UPDATE_CONFIG") == 0) {
+  } else if (strcmp_P(action, PSTR("UPDATE_CONFIG")) == 0) {
     float onHours = doc["onHours"] | -1.0f;
     float lockoutDays = doc["lockoutDays"] | -1.0f;
     if (onHours > 0 && lockoutDays > 0) {
@@ -535,15 +537,15 @@ void CloudClient::processCommandPayload(const String& payload) {
         stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
       }
     }
-  } else if (strcmp(action, "SET_WIFI_RANGE") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_WIFI_RANGE")) == 0) {
     int lvl = doc["level"] | (doc["wifiRangeLevel"] | -1);
     if (lvl >= WIFI_RANGE_MIN_LEVEL && lvl <= WIFI_RANGE_MAX_LEVEL) {
       stateManager.setWifiRangeLevel((uint8_t)lvl, requestedBy);
     }
-  } else if (strcmp(action, "SET_SILENT_MODE") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_SILENT_MODE")) == 0) {
     bool en = doc["enabled"] | (doc["silent"] | false);
     stateManager.setSilentMode(en, requestedBy);
-  } else if (strcmp(action, "SET_WIFI_CREDS") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_WIFI_CREDS")) == 0) {
     WifiCredentials wc;
     storageDB.loadWifiCreds(wc);
     const char* aS = doc["apSsid"] | "";
@@ -567,15 +569,15 @@ void CloudClient::processCommandPayload(const String& payload) {
       wc.staPass[sizeof(wc.staPass) - 1] = '\0';
     }
     storageDB.saveWifiCreds(wc);
-    stateManager.addSystemLog("WIFI_CFG", (String("Updated Wi-Fi AP=") + wc.apSsid + " STA=" + wc.staSsid).c_str());
+    stateManager.addSystemLog("WIFI_CFG", (String(F("Updated Wi-Fi AP=")) + wc.apSsid + F(" STA=") + wc.staSsid).c_str());
     publishTelemetryNow();
     delay(100);
     stateManager.safeRestart("MQTT_WIFI_CFG");
-  } else if (strcmp(action, "RESTART_ESP") == 0) {
+  } else if (strcmp_P(action, PSTR("RESTART_ESP")) == 0) {
     publishTelemetryNow();
     delay(40);
     stateManager.safeRestart("MQTT_CLOUD");
-  } else if (strcmp(action, "SET_AUTO_SCHEDULE") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_AUTO_SCHEDULE")) == 0) {
     bool en = doc["enabled"] | false;
     int8_t day = doc["day"] | -1;
     uint8_t hr = doc["hour"] | 22;
@@ -586,27 +588,27 @@ void CloudClient::processCommandPayload(const String& payload) {
     uint32_t eEp = doc["endEpoch"] | 0;
     stateManager.setAutoSchedule(en, day, hr, mn, shr, smn, sEp, eEp);
     stateManager.recordAuthorActivity(requestedBy, false);
-  } else if (strcmp(action, "SET_OTA_PORT") == 0 || strcmp(action, "SET_OTA_PORT_500") == 0) {
+  } else if (strcmp_P(action, PSTR("SET_OTA_PORT")) == 0 || strcmp_P(action, PSTR("SET_OTA_PORT_500")) == 0) {
     bool en = doc["enabled"] | true;
     stateManager.setOtaPort500Enabled(en);
-  } else if (strcmp(action, "UPSERT_USER") == 0) {
+  } else if (strcmp_P(action, PSTR("UPSERT_USER")) == 0) {
     const char* uName = doc["targetUser"] | (doc["username"] | "");
     const char* uPass = doc["password"] | "";
     const char* uRole = doc["role"] | "guest_analytics";
     const char* uStat = doc["status"] | "active";
     String e;
     storageDB.upsertSyncedUser(uName, uPass, uRole, uStat, e);
-  } else if (strcmp(action, "REQUEST_ACCESS") == 0) {
+  } else if (strcmp_P(action, PSTR("REQUEST_ACCESS")) == 0) {
     const char* reqAction = doc["requestedAction"] | "TRIGGER_RELAY";
     String reqId, e;
     storageDB.createOneTimeRequest(requestedBy, reqAction, reqId, e);
-  } else if (strcmp(action, "GRANT_ACCESS") == 0) {
+  } else if (strcmp_P(action, PSTR("GRANT_ACCESS")) == 0) {
     const char* adminPass = doc["adminPassword"] | "";
     String tok, e;
     if (storageDB.approveOneTimeRequest(adminPass, tok, e)) {
       stateManager.triggerRelay(1, "MAHI_1TIME_GRANT", tok.c_str());
     }
-  } else if (strcmp(action, "REJECT_ACCESS") == 0) {
+  } else if (strcmp_P(action, PSTR("REJECT_ACCESS")) == 0) {
     storageDB.rejectOneTimeRequest();
   }
 
@@ -620,27 +622,51 @@ void CloudClient::update() {
 
   unsigned long now = millis();
 
-  // Periodic 1-Hour Router Recovery when Wi-Fi or Vercel connectivity is lost (Req 1)
-  if (WiFi.status() != WL_CONNECTED || _connectivityIssue) {
+  // Check if configured STA router is offline; pause aggressive scanning so Local SoftAP stays rock-solid,
+  // and only re-attempt router association once every 1 hour (ROUTER_RECONNECT_INTERVAL_MS = 3600000ms).
+  if (WiFi.status() != WL_CONNECTED) {
+    _mqttConnected = false;
     if (!_connectivityIssue) {
       _connectivityIssue = true;
-      _lastRouterRetryMs = now;
+      if (_lastRouterRetryMs == 0) _lastRouterRetryMs = now;
     }
-    if (now - _lastRouterRetryMs >= ROUTER_RECONNECT_INTERVAL_MS) {
+    bool inConnectWindow = (_staAttemptEndMs != 0 && (long)(_staAttemptEndMs - now) > 0);
+    if (!inConnectWindow && !_staPaused) {
+      _staPaused = true;
+      WiFi.disconnect(false); // Stop SDK STA channel sweeps that drop SoftAP clients
+      Serial.println(F("[ROUTER_1H] Router offline -> Pausing STA scan (keeping Local AP crisp; next check in 1h)"));
+    }
+    if ((long)(now - _lastRouterRetryMs) >= (long)ROUTER_RECONNECT_INTERVAL_MS) {
       _lastRouterRetryMs = now;
-      if (WiFi.status() != WL_CONNECTED) {
-        WifiCredentials wc;
-        storageDB.loadWifiCreds(wc);
-        stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Recovery -> Re-establishing Router Wi-Fi");
-        Serial.println(F("[ROUTER_1H] Re-establishing Router STA connection after 1h offline interval..."));
+      WifiCredentials wc;
+      storageDB.loadWifiCreds(wc);
+      if (strlen(wc.staSsid) > 0 && strcmp(wc.staSsid, "Home_WiFi_Name") != 0) {
+        _staPaused = false;
+        _staAttemptEndMs = now + 20000UL;
+        stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Check -> Checking Router Wi-Fi");
+        Serial.println(F("[ROUTER_1H] 1h interval reached -> Checking Router STA connection..."));
         WiFi.begin(wc.staSsid, wc.staPass);
       }
     }
+    return;
   }
 
-  if (WiFi.status() != WL_CONNECTED) {
-    _mqttConnected = false;
-    return;
+  _staPaused = false;
+
+  // Periodic 1-Hour Router Recovery when connected to Router AP but Vercel Internet Probe failed 3x
+  if (_connectivityIssue && ((long)(now - _lastRouterRetryMs) >= (long)ROUTER_RECONNECT_INTERVAL_MS)) {
+    _lastRouterRetryMs = now;
+    WifiCredentials wc;
+    storageDB.loadWifiCreds(wc);
+    if (strlen(wc.staSsid) > 0 && strcmp(wc.staSsid, "Home_WiFi_Name") != 0) {
+      stateManager.addSystemLog("ROUTER_1H", "1h Connectivity Check -> Re-associating Router Wi-Fi");
+      Serial.println(F("[ROUTER_1H] Re-associating Router STA connection after 1h offline interval..."));
+      WiFi.disconnect(false);
+      delay(20);
+      _staAttemptEndMs = now + 20000UL;
+      WiFi.begin(wc.staSsid, wc.staPass);
+      return;
+    }
   }
 
   // Send Vercel Connectivity Token Probe every 2 min (or retry rapidly 2-3x on fault)
@@ -652,8 +678,8 @@ void CloudClient::update() {
 
   if (!_mqttConnected || !_tcp.connected()) {
     _mqttConnected = false;
-    // Fast 4s reconnect when Wi-Fi STA is up (10s if SoftAP client active so AP stays crisp)
-    unsigned long retryInterval = (WiFi.softAPgetStationNum() > 0) ? 10000UL : 4000UL;
+    // Fast 4s reconnect when Wi-Fi STA is up (8s if SoftAP client active so AP stays crisp)
+    unsigned long retryInterval = (WiFi.softAPgetStationNum() > 0) ? 8000UL : 4000UL;
     if (_lastConnectAttemptMs == 0 || (now - _lastConnectAttemptMs >= retryInterval)) {
       _lastConnectAttemptMs = now;
       connectMqtt();
@@ -664,18 +690,18 @@ void CloudClient::update() {
   // Receive real-time cloud commands / PINGRESP
   handleIncoming();
 
-  // Half-open TCP / silent broker disconnect watchdog (>36s without any RX packet -> force clean reconnect!)
-  if (_mqttConnected && (now - _lastRxMs >= 36000UL)) {
-    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (36s) -> Reconnecting to broker..."));
+  // Keepalive ping every 15 seconds (comfortable margin inside 60s broker keepalive & 52s RX watchdog)
+  if (now - _lastPingMs >= 15000UL) {
+    _lastPingMs = now;
+    sendPingReq();
+  }
+
+  // Half-open TCP / silent broker disconnect watchdog (>52s without any RX packet -> force clean reconnect)
+  if (_mqttConnected && (now - _lastRxMs >= 52000UL)) {
+    Serial.println(F("[CLOUD-MQTT] Keepalive RX timeout (52s) -> Reconnecting to broker..."));
     _mqttConnected = false;
     _tcp.stop();
     return;
-  }
-
-  // Keepalive ping every 10 seconds (generous margin inside 60s broker keepalive & 36s RX watchdog)
-  if (now - _lastPingMs >= 10000UL) {
-    _lastPingMs = now;
-    sendPingReq();
   }
 
   // Broadcast suspicious activity alert to ALL phones immediately!

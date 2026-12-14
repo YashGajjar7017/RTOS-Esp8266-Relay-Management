@@ -92,6 +92,9 @@ void setup() {
   WifiCredentials wifiCreds;
   storageDB.loadWifiCreds(wifiCreds);
   WiFi.mode(WIFI_AP_STA);
+  // Disable SDK background STA auto-reconnect storms so Local SoftAP never drops channels when router is off;
+  // CloudClient runs a clean 1-hour connectivity check & router re-association instead.
+  WiFi.setAutoReconnect(false);
   stateManager.applyWifiTxPower();
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
   WiFi.softAPConfig(
@@ -103,17 +106,17 @@ void setup() {
   bool apStarted = WiFi.softAP(wifiCreds.apSsid, strlen(wifiCreds.apPass) >= 8 ? wifiCreds.apPass : NULL, WIFI_AP_CHANNEL, false, WIFI_AP_MAX_CONN);
   if (apStarted) {
     float dbm = stateManager.getWifiTxPowerDbm();
-    Serial.printf("[WIFI] Access Point '%s' initialized (Range %u/10 = %.1f dBm).\n", wifiCreds.apSsid, stateManager.getWifiRangeLevel(), dbm);
-    Serial.printf("[WIFI] Connect to Wi-Fi and browse to: http://%s\n", WiFi.softAPIP().toString().c_str());
-    stateManager.addSystemLog("AP_START", (String("SoftAP '") + wifiCreds.apSsid + "' (" + stateManager.getWifiRangeLevel() + "/10)").c_str());
+    Serial.printf_P(PSTR("[WIFI] Access Point '%s' initialized (Range %u/10 = %.1f dBm).\n"), wifiCreds.apSsid, stateManager.getWifiRangeLevel(), dbm);
+    Serial.printf_P(PSTR("[WIFI] Connect to Wi-Fi and browse to: http://%s\n"), WiFi.softAPIP().toString().c_str());
+    stateManager.addSystemLog("AP_START", (String(F("SoftAP '")) + wifiCreds.apSsid + F("' (") + stateManager.getWifiRangeLevel() + F("/10)")).c_str());
   }
 
   #if ENABLE_INTERNET_WIFI
     if (strlen(wifiCreds.staSsid) > 0 && strcmp(wifiCreds.staSsid, "Home_WiFi_Name") != 0) {
       WiFi.begin(wifiCreds.staSsid, wifiCreds.staPass);
-      Serial.printf("[WIFI] Connecting to Internet Router: %s (Range %u/10 = %.1f dBm)\n",
+      Serial.printf_P(PSTR("[WIFI] Connecting to Internet Router: %s (Range %u/10 = %.1f dBm)\n"),
         wifiCreds.staSsid, stateManager.getWifiRangeLevel(), stateManager.getWifiTxPowerDbm());
-      stateManager.addSystemLog("WIFI_STA", (String("Connecting to ") + wifiCreds.staSsid).c_str());
+      stateManager.addSystemLog("WIFI_STA", (String(F("Connecting to ")) + wifiCreds.staSsid).c_str());
     }
   #endif
 
