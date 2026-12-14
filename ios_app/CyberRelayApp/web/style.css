@@ -785,17 +785,71 @@ body {
   gap: 10px;
 }
 
-/* MONTHLY ANALYTICS SECTION (Guest & All Users) */
-.analytics-metrics-grid {
+.power-bank-split-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
 }
 
-@media (max-width: 580px) {
-  .analytics-metrics-grid {
+.power-bank-split-row .glass-button {
+  width: 100%;
+  padding: 12px 10px;
+  font-size: 0.78rem;
+  justify-content: center;
+  text-align: center;
+}
+
+@media (max-width: 340px) {
+  .power-bank-split-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* MONTHLY ANALYTICS & TELEMETRY SECTIONS (Vertical Compact 3-Box Layout across whole app) */
+.analytics-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.ola-energy-card .analytics-metrics-grid {
+  gap: 6px;
+}
+
+.ola-energy-card .metric-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 1px;
+  padding: 9px 13px;
+}
+
+.ola-energy-card .metric-box .eyebrow {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+}
+
+.ola-energy-card .metric-box .metric-label {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 0.67rem;
+}
+
+.ola-energy-card .metric-box .metric-data {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.ola-energy-card .metric-box .metric-num {
+  font-size: 1.2rem;
 }
 
 .metric-box {
@@ -6088,6 +6142,203 @@ body.theme-light .ap-serial-pre {
     padding: 4px 7px;
     font-size: 0.64rem;
   }
+}
+
+/* ============================================================================
+   APPLE LIQUID GLASS (WHITE 100% TRANSPARENT BACKDROP + FROSTED CONTAINERS)
+   ============================================================================ */
+html:has(body.theme-apple-liquid-white),
+body.theme-apple-liquid-white {
+  background: transparent !important;
+  background-color: transparent !important;
+  --bg-deep: transparent;
+  --bg-surface: rgba(255, 255, 255, 0.72);
+  --bg-card: rgba(255, 255, 255, 0.74);
+  --bg-card-hover: rgba(255, 255, 255, 0.88);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --border-subtle: rgba(15, 23, 42, 0.11);
+  --accent-cyan: #0284c7;
+  --accent-blue: #0ea5e9;
+  color: #0f172a !important;
+}
+
+body.theme-apple-liquid-white .ambient-glow,
+body.theme-apple-liquid-white .liquid-orbs-layer {
+  display: none !important;
+  background: transparent !important;
+}
+
+body.theme-apple-liquid-white .app-shell,
+body.theme-apple-liquid-white .app-main,
+body.theme-apple-liquid-white .view-content-area {
+  background: transparent !important;
+}
+
+body.theme-apple-liquid-white .glass-card,
+body.theme-apple-liquid-white .login-card,
+body.theme-apple-liquid-white .app-sidebar,
+body.theme-apple-liquid-white .modal-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(248, 250, 252, 0.68)) !important;
+  backdrop-filter: blur(26px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(185%) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.92) !important;
+  outline: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow:
+    0 14px 36px rgba(15, 23, 42, 0.08),
+    0 2px 8px rgba(15, 23, 42, 0.04),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(148, 163, 184, 0.18) !important;
+  color: #0f172a !important;
+}
+
+body.theme-apple-liquid-white .main-top-bar,
+body.theme-apple-liquid-white .sidebar-header,
+body.theme-apple-liquid-white .modal-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(248, 250, 252, 0.76)) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.11) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.98) !important;
+  color: #0f172a !important;
+}
+
+/* Distinct Inner Container Separation inside Apple Liquid Glass Cards */
+body.theme-apple-liquid-white .hw-tile,
+body.theme-apple-liquid-white .metric-box,
+body.theme-apple-liquid-white .clock-schedule-bar,
+body.theme-apple-liquid-white .w4-cell,
+body.theme-apple-liquid-white .weekly-quota-box,
+body.theme-apple-liquid-white .qp-pill,
+body.theme-apple-liquid-white .wifi-range-box,
+body.theme-apple-liquid-white .compact-sched-box,
+body.theme-apple-liquid-white .extend-timer-panel,
+body.theme-apple-liquid-white .dual-start-banner,
+body.theme-apple-liquid-white .ola-formula-strip,
+body.theme-apple-liquid-white .ola-formula-banner,
+body.theme-apple-liquid-white .extra-bank-card,
+body.theme-apple-liquid-white .auth-conn-bar,
+body.theme-apple-liquid-white .conn-mode-switcher,
+body.theme-apple-liquid-white .sidebar-theme-box,
+body.theme-apple-liquid-white .sidebar-user-box,
+body.theme-apple-liquid-white .relay-card-item,
+body.theme-apple-liquid-white .ack-step-card,
+body.theme-apple-liquid-white .console-key-banner,
+body.theme-apple-liquid-white .cloud-target-box,
+body.theme-apple-liquid-white .ota-card,
+body.theme-apple-liquid-white .user-card,
+body.theme-apple-liquid-white .cs-item,
+body.theme-apple-liquid-white .notif-channel-selector,
+body.theme-apple-liquid-white .cal-cell,
+body.theme-apple-liquid-white .cal-detail-box,
+body.theme-apple-liquid-white .analytics-bar-wrapper,
+body.theme-apple-liquid-white .control-box {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.90), rgba(241, 245, 249, 0.78)) !important;
+  border: 1px solid rgba(15, 23, 42, 0.11) !important;
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98) !important;
+  color: #0f172a !important;
+}
+
+body.theme-apple-liquid-white .day-alloc-strip {
+  background: rgba(224, 242, 254, 0.85) !important;
+  border: 1px solid rgba(2, 132, 199, 0.25) !important;
+  color: #0c4a6e !important;
+}
+
+body.theme-apple-liquid-white .brand-text,
+body.theme-apple-liquid-white .top-bar-title,
+body.theme-apple-liquid-white .card-title-group h2,
+body.theme-apple-liquid-white .metric-num,
+body.theme-apple-liquid-white .ola-stat-val,
+body.theme-apple-liquid-white .user-name,
+body.theme-apple-liquid-white .relay-title,
+body.theme-apple-liquid-white .qp-pill strong,
+body.theme-apple-liquid-white .cs-item strong,
+body.theme-apple-liquid-white .w4-val,
+body.theme-apple-liquid-white .weekly-quota-head span,
+body.theme-apple-liquid-white .digital-clock {
+  color: #0f172a !important;
+}
+
+body.theme-apple-liquid-white .eyebrow,
+body.theme-apple-liquid-white .card-subtext,
+body.theme-apple-liquid-white .metric-label,
+body.theme-apple-liquid-white .hw-label,
+body.theme-apple-liquid-white .hw-sub,
+body.theme-apple-liquid-white .field-hint,
+body.theme-apple-liquid-white .modal-subtitle,
+body.theme-apple-liquid-white .weekly-quota-sub,
+body.theme-apple-liquid-white .qp-pill span,
+body.theme-apple-liquid-white .w4-lbl,
+body.theme-apple-liquid-white .w4-sub {
+  color: #475569 !important;
+}
+
+body.theme-apple-liquid-white .digital-clock {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+
+body.theme-apple-liquid-white .digital-clock.clock-blue {
+  color: #0369a1 !important;
+  border-color: rgba(2, 132, 199, 0.28) !important;
+}
+
+body.theme-apple-liquid-white input,
+body.theme-apple-liquid-white select,
+body.theme-apple-liquid-white textarea,
+body.theme-apple-liquid-white .custom-select {
+  background: rgba(255, 255, 255, 0.90) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+}
+
+body.theme-apple-liquid-white .btn-toggle-sidebar,
+body.theme-apple-liquid-white .nav-item,
+body.theme-apple-liquid-white .relay-tab-btn,
+body.theme-apple-liquid-white .btn-dark-white-toggle,
+body.theme-apple-liquid-white .btn-extend-chip,
+body.theme-apple-liquid-white .wifi-chip-btn:not(.active),
+body.theme-apple-liquid-white .mode-btn:not(.active):not(.state-connected):not(.state-connecting),
+body.theme-apple-liquid-white .glass-button.btn-secondary {
+  background: rgba(255, 255, 255, 0.82) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04) !important;
+}
+
+body.theme-apple-liquid-white .nav-item.active {
+  background: rgba(14, 165, 233, 0.14) !important;
+  color: #0369a1 !important;
+  border-color: rgba(14, 165, 233, 0.35) !important;
+}
+
+body.theme-apple-liquid-white .quota-badge:not(.is-over-usage),
+body.theme-apple-liquid-white .info-badge,
+body.theme-apple-liquid-white .status-pill {
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.theme-apple-liquid-white .header-mini-pill {
+  background: rgba(255, 255, 255, 0.86) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+body.theme-apple-liquid-white .ap-serial-debug-panel {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.theme-apple-liquid-white .ap-serial-pre {
+  background: #0f172a !important;
+  color: #6ee7b7 !important;
 }
 
 

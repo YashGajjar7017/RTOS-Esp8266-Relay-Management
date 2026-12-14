@@ -70,7 +70,8 @@
           title="Select App Theme">
           <option value="default">Dark (Obsidian Default)</option>
           <option value="light">White (Light Mode)</option>
-          <option value="liquid-glass">Full Transparent Glass</option>
+          <option value="apple-liquid-white">Apple Liquid Glass (White 100% Transparent)</option>
+          <option value="liquid-glass">Full Transparent Glass (Dark)</option>
           <option value="ola-neon">Ola EV Hyper-Mint</option>
           <option value="midnight-violet">Midnight Prism</option>
           <option value="hacker">Hacker Terminal (Matrix)</option>
@@ -429,7 +430,7 @@
               <rect x="3" y="14" width="7" height="7" rx="1.5" />
               <rect x="14" y="14" width="7" height="7" rx="1.5" />
             </svg>
-            <span>Widget Studio (1x1 / 4x4)</span>
+            <span>Widgets &amp; Gadgets</span>
           </div>
           <span class="nav-badge" id="navWidgetsBadge">4 Sizes</span>
         </button>
@@ -481,7 +482,8 @@
           <select id="sidebarThemeSelect" class="custom-select theme-mini-select" onchange="App.setTheme(this.value)">
             <option value="default">Dark (Obsidian Default)</option>
             <option value="light">White (Light Mode)</option>
-            <option value="liquid-glass">Full Transparent Glass</option>
+            <option value="apple-liquid-white">Apple Liquid Glass (White 100% Transparent)</option>
+            <option value="liquid-glass">Full Transparent Glass (Dark)</option>
             <option value="ola-neon">Ola EV Hyper-Mint</option>
             <option value="midnight-violet">Midnight Prism</option>
             <option value="hacker">Hacker Terminal (Matrix)</option>
@@ -792,13 +794,24 @@
                 <span id="virtualTouchBtnText">👆 App Start (D2 Touch Fallback)</span>
               </button>
 
-              <button id="btnManualTrigger" class="glass-button btn-accent" type="button"
-                onclick="App.handleTriggerClick()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polygon points="5 3 19 12 5 21 5 3" />
-                </svg>
-                <span id="triggerBtnText">Trigger Relay Cycle Now</span>
-              </button>
+              <div class="power-bank-split-row" id="powerBankSplitRow">
+                <button id="btnManualTrigger" class="glass-button btn-accent" type="button"
+                  onclick="App.handleTriggerClick('power_bank')">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  <span id="triggerBtnText">Trigger Relay Cycle Now</span>
+                </button>
+                <button id="btnGrantedTimeUse" class="glass-button btn-warning" type="button"
+                  onclick="App.startGrantedTimeOnly()"
+                  title="Use ONLY Admin-Granted Extra Time">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="9" />
+                    <polyline points="12 7 12 12 15 14" />
+                  </svg>
+                  <span id="grantedTimeBtnText">⚡ Granted Time</span>
+                </button>
+              </div>
               <button id="btnCancelCycle" class="glass-button btn-danger" type="button" onclick="App.cancelCycle()"
                 disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1101,83 +1114,11 @@
             <div class="ola-formula-strip" id="livePowerFormula" style="margin-top: 8px;">
               ⚡ Standby Load: 230.0 V AC × 0.00 A = 0.0 W
             </div>
-          </div>
-
-          <!-- 4x4 / 4x6 APP EXTENSION WIDGET TILE CONTAINER (Req 3) -->
-          <div id="extension4x4Card" class="grid-card glass-card widget-4x4-card" style="margin-top: 18px;">
-            <div class="card-header">
-              <div class="card-title-group">
-                <span class="eyebrow">1x2 / 4x4 / 4x6 APP EXTENSION WIDGET &amp; BACKGROUND CONTROLS</span>
-                <h2>🧩 Smart Widget Dock (1x2 / 4x4 / 4x6)</h2>
-              </div>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <select id="widgetSizeSelect" class="custom-select theme-mini-select"
-                  onchange="App.setWidgetSize(this.value)" title="Select Widget Grid Size">
-                  <option value="1x2">Size: 1x2 Compact Timer</option>
-                  <option value="4x4">Size: 4x4 Grid</option>
-                  <option value="4x6">Size: 4x6 Expanded</option>
-                </select>
-                <select id="widgetMetricSelect" class="custom-select theme-mini-select"
-                  onchange="App.setWidgetMetric(this.value)" title="Select Widget Primary Display">
-                  <option value="all_4x4">All Telemetry</option>
-                  <option value="countdown">Countdown Focus</option>
-                  <option value="extra_bank">Extra Time Bank</option>
-                  <option value="ola_energy">Ola 4kWh Energy</option>
-                  <option value="esp_va">ESP8266 Stored Wh &amp; Watts</option>
-                  <option value="power_va">Charger Load V / A / W</option>
-                  <option value="hardware_d2">D2 Touch &amp; Relay</option>
-                </select>
-              </div>
+            <div style="margin-top: 10px; display:flex; justify-content:flex-end;">
+              <button type="button" class="glass-button btn-secondary" onclick="App.switchView('widgets')" style="padding:8px 14px; font-size:0.78rem;">
+                <span>🧩 Open Widgets &amp; Gadgets Dock &rarr;</span>
+              </button>
             </div>
-
-            <div class="widget-4x4-board" id="widget4x4Board" onclick="App.openWidgetQuickFocus()">
-              <div class="w4-cell" id="w4Cell1">
-                <span class="w4-lbl" id="w4Lbl1">COUNTDOWN</span>
-                <strong class="w4-val" id="w4Val1">00:00:00</strong>
-                <span class="w4-sub" id="w4Sub1">Relay Ready</span>
-              </div>
-              <div class="w4-cell" id="w4Cell2">
-                <span class="w4-lbl" id="w4Lbl2">EXTRA BANK</span>
-                <strong class="w4-val" id="w4Val2">0.0 hrs</strong>
-                <span class="w4-sub" id="w4Sub2">Standby</span>
-              </div>
-              <div class="w4-cell" id="w4Cell3">
-                <span class="w4-lbl" id="w4Lbl3">OLA 4kWh WEEK</span>
-                <strong class="w4-val" id="w4Val3">7.0 hrs</strong>
-                <span class="w4-sub" id="w4Sub3">4.00 kWh</span>
-              </div>
-              <div class="w4-cell" id="w4Cell4">
-                <span class="w4-lbl" id="w4Lbl4">LIVE WATT (V×A)</span>
-                <strong class="w4-val" id="w4Val4">0.0 W</strong>
-                <span class="w4-sub" id="w4Sub4">230V × 0.00A</span>
-              </div>
-              <div class="w4-cell w4-extra-4x6" id="w4Cell5" style="display:none;">
-                <span class="w4-lbl" id="w4Lbl5">SCHEDULE</span>
-                <strong class="w4-val" id="w4Val5">SUN → SUN</strong>
-                <span class="w4-sub" id="w4Sub5">Synced</span>
-              </div>
-              <div class="w4-cell w4-extra-4x6" id="w4Cell6" style="display:none;">
-                <span class="w4-lbl" id="w4Lbl6">RELAY &amp; D2</span>
-                <strong class="w4-val" id="w4Val6">READY</strong>
-                <span class="w4-sub" id="w4Sub6">App Touch Active</span>
-              </div>
-            </div>
-
-            <div class="extra-bank-actions" style="margin-top: 10px;">
-              <button type="button" class="glass-button btn-primary" onclick="App.onAppResume()">🔄 Auto-Fetch ESP
-                Now</button>
-              <button type="button" class="glass-button btn-green-start" onclick="App.enableBrowserPushPermission()">📲
-                Send Phone Push Alert</button>
-              <button type="button" class="glass-button btn-secondary" onclick="App.switchView('widgets')">🧩 Customize
-                Widgets</button>
-            </div>
-
-            <p class="card-subtext" style="margin-top: 8px; font-size: 0.71rem; line-height: 1.45;">
-              <strong>Android Home Screen Widgets Ready:</strong> Long-press your phone Home Screen →
-              <strong>Widgets → CyberRelay RTOS</strong> to pin either the compact
-              <strong>CyberRelay 1x2 Timer</strong> (cooldown/charging timer pill) or the full
-              <strong>CyberRelay 4x4 Widget</strong> (live watts, extra bank, Start/Stop, Sync &amp; Silence).
-            </p>
           </div>
         </section>
 
@@ -1832,7 +1773,7 @@
                 <h2>📱 Update App Directly from Server</h2>
                 <p class="card-subtext">Download the signed <code>.apk</code> directly from GitHub or Vercel Server and launch Android's package installer automatically.</p>
               </div>
-              <span class="state-badge badge-active" id="appBuildVersionBadge">BUILD #6 • v4.1.6-LTS</span>
+              <span class="state-badge badge-active" id="appBuildVersionBadge">BUILD #7 • v4.1.7-LTS</span>
             </div>
 
             <div class="config-controls" style="margin-top: 10px;">
@@ -2233,9 +2174,84 @@
         </section>
 
         <!-- =================================================================== -->
-        <!-- VIEW 9: MULTI-WIDGET STUDIO (1x1, 1x2, 2x2, 4x4)                    -->
+        <!-- VIEW 9: MULTI-WIDGET STUDIO & GADGET DOCK (1x1, 1x2, 2x2, 4x4)      -->
         <!-- =================================================================== -->
         <section id="viewWidgets" class="view-page">
+          <!-- Moved Live Gadget / Smart Widget Dock -->
+          <div id="extension4x4Card" class="grid-card glass-card widget-4x4-card" style="margin-bottom: 18px;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="eyebrow">1x2 / 4x4 / 4x6 APP EXTENSION WIDGET &amp; GADGET DOCK</span>
+                <h2>🧩 Smart Widget &amp; Gadget Dock (1x2 / 4x4 / 4x6)</h2>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <select id="widgetSizeSelect" class="custom-select theme-mini-select"
+                  onchange="App.setWidgetSize(this.value)" title="Select Widget Grid Size">
+                  <option value="1x2">Size: 1x2 Compact Timer</option>
+                  <option value="4x4">Size: 4x4 Grid</option>
+                  <option value="4x6">Size: 4x6 Expanded</option>
+                </select>
+                <select id="widgetMetricSelect" class="custom-select theme-mini-select"
+                  onchange="App.setWidgetMetric(this.value)" title="Select Widget Primary Display">
+                  <option value="all_4x4">All Telemetry</option>
+                  <option value="countdown">Countdown Focus</option>
+                  <option value="extra_bank">Extra Time Bank</option>
+                  <option value="ola_energy">Ola 4kWh Energy</option>
+                  <option value="esp_va">ESP8266 Stored Wh &amp; Watts</option>
+                  <option value="power_va">Charger Load V / A / W</option>
+                  <option value="hardware_d2">D2 Touch &amp; Relay</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="widget-4x4-board" id="widget4x4Board" onclick="App.openWidgetQuickFocus()">
+              <div class="w4-cell" id="w4Cell1">
+                <span class="w4-lbl" id="w4Lbl1">COUNTDOWN</span>
+                <strong class="w4-val" id="w4Val1">00:00:00</strong>
+                <span class="w4-sub" id="w4Sub1">Relay Ready</span>
+              </div>
+              <div class="w4-cell" id="w4Cell2">
+                <span class="w4-lbl" id="w4Lbl2">EXTRA BANK</span>
+                <strong class="w4-val" id="w4Val2">0.0 hrs</strong>
+                <span class="w4-sub" id="w4Sub2">Standby</span>
+              </div>
+              <div class="w4-cell" id="w4Cell3">
+                <span class="w4-lbl" id="w4Lbl3">OLA 4kWh WEEK</span>
+                <strong class="w4-val" id="w4Val3">7.0 hrs</strong>
+                <span class="w4-sub" id="w4Sub3">4.00 kWh</span>
+              </div>
+              <div class="w4-cell" id="w4Cell4">
+                <span class="w4-lbl" id="w4Lbl4">LIVE WATT (V×A)</span>
+                <strong class="w4-val" id="w4Val4">0.0 W</strong>
+                <span class="w4-sub" id="w4Sub4">230V × 0.00A</span>
+              </div>
+              <div class="w4-cell w4-extra-4x6" id="w4Cell5" style="display:none;">
+                <span class="w4-lbl" id="w4Lbl5">SCHEDULE</span>
+                <strong class="w4-val" id="w4Val5">SUN → SUN</strong>
+                <span class="w4-sub" id="w4Sub5">Synced</span>
+              </div>
+              <div class="w4-cell w4-extra-4x6" id="w4Cell6" style="display:none;">
+                <span class="w4-lbl" id="w4Lbl6">RELAY &amp; D2</span>
+                <strong class="w4-val" id="w4Val6">READY</strong>
+                <span class="w4-sub" id="w4Sub6">App Touch Active</span>
+              </div>
+            </div>
+
+            <div class="extra-bank-actions" style="margin-top: 10px;">
+              <button type="button" class="glass-button btn-primary" onclick="App.onAppResume()">🔄 Auto-Fetch ESP
+                Now</button>
+              <button type="button" class="glass-button btn-green-start" onclick="App.enableBrowserPushPermission()">📲
+                Send Phone Push Alert</button>
+            </div>
+
+            <p class="card-subtext" style="margin-top: 8px; font-size: 0.71rem; line-height: 1.45;">
+              <strong>Android Home Screen Widgets Ready:</strong> Long-press your phone Home Screen →
+              <strong>Widgets → CyberRelay RTOS</strong> to pin either the compact
+              <strong>CyberRelay 1x2 Timer</strong> (cooldown/charging timer pill) or the full
+              <strong>CyberRelay 4x4 Widget</strong> (live watts, extra bank, Start/Stop, Sync &amp; Silence).
+            </p>
+          </div>
+
           <div class="grid-card glass-card">
             <div class="card-header">
               <div class="card-title-group">

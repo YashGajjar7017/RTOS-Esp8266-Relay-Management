@@ -2,105 +2,105 @@
   "service": "AetherVolt Chunked OTA Bundle",
   "version": "4.1.0-LTS",
   "magicHex": "0xE9",
-  "totalBytes": 487264,
+  "totalBytes": 488400,
   "totalParts": 16,
-  "sha256": "e61694562e684951503a8b2aaa791f4288d3fe330323b599474880aeacd05b09",
+  "sha256": "f6dd3fbf06f1c5ae138d8b48ea2db4ad8e841775ab78a65df7c3a1b2a18a6d8b",
   "parts": [
     {
       "index": 1,
       "file": "part_01.bin",
-      "bytes": 30456,
-      "sha256": "655fe3ca0f439d2dfd41cf917735ed53c891b58bd25fa44f7ad31b5efb672017"
+      "bytes": 30528,
+      "sha256": "44c8476bc52465e7382848e02d6149cea9c9df36bf62329202b35432d88e301f"
     },
     {
       "index": 2,
       "file": "part_02.bin",
-      "bytes": 30456,
-      "sha256": "48e9c3234c26135dcba89f83b337bacd71123448b965c178ed0290e585de5219"
+      "bytes": 30528,
+      "sha256": "62388a313b53c11db722168c59cc6cac1bd099db77511623ae604f20f83d9632"
     },
     {
       "index": 3,
       "file": "part_03.bin",
-      "bytes": 30456,
-      "sha256": "92d7877d9cbe83a779fdc5ba2f58dd8f0054d23679930d4534f6e3419bfb2fde"
+      "bytes": 30528,
+      "sha256": "43bd05c9790755e62b2b6d7dbd5ec188e5cabf3a5a14bece4fbd043986a4832c"
     },
     {
       "index": 4,
       "file": "part_04.bin",
-      "bytes": 30456,
-      "sha256": "1f3e3f9ecbb19048ffa84591af2ce9874f9ee6b2e2c9a32d52dce9c35a39c2b2"
+      "bytes": 30528,
+      "sha256": "53c1412af248539566e3bbbcfe842248e9a122943ed48b5d004f3e1a32796937"
     },
     {
       "index": 5,
       "file": "part_05.bin",
-      "bytes": 30456,
-      "sha256": "7e9bcc19d95ddd7de534f1fb1b3c1358dfa20000ae11d4aef86598002872bab0"
+      "bytes": 30528,
+      "sha256": "faf8904f7a1fdb1f1e50052659be69863ae80e89f026e65ec00f6d6f574e0e81"
     },
     {
       "index": 6,
       "file": "part_06.bin",
-      "bytes": 30456,
-      "sha256": "51d05ea103533051aab3324fff3585952699aed027ffade82deadaf3cd295d23"
+      "bytes": 30528,
+      "sha256": "1a37a2ae0bc1876626d0dd3c5921dece32bea19aca928004bcb068c3ee092eb9"
     },
     {
       "index": 7,
       "file": "part_07.bin",
-      "bytes": 30456,
-      "sha256": "95c1da6ac60322e4561891f7eed905a48d4096dea311f631ed8f78062d1eead6"
+      "bytes": 30528,
+      "sha256": "0cec709d2d4002ae5a8052dbca743c484452e4c85183f5cb2a185caf4b929bcc"
     },
     {
       "index": 8,
       "file": "part_08.bin",
-      "bytes": 30456,
-      "sha256": "0b4632a2e6eb0405a625eecfd9a79f551f4062255a80d21dfa61ac74babddf17"
+      "bytes": 30528,
+      "sha256": "8e78e4dbe17f2d609a0672b02c41a6a83e2892552060e5458b9f5cadde2ee2c9"
     },
     {
       "index": 9,
       "file": "part_09.bin",
-      "bytes": 30456,
-      "sha256": "6745f3d4ce40702e63effbfee5792a8445a81f5ff3d1dce7ae8c2c8065ee8053"
+      "bytes": 30528,
+      "sha256": "da25f9c46fd3fca5cc303df5426ae16fd83bc6e5b9abaca4856c71a08a0e358b"
     },
     {
       "index": 10,
       "file": "part_10.bin",
-      "bytes": 30456,
-      "sha256": "872c4fed16dbb413d01a4b8054387c1d0fa22dc62cdd070777c0b97af5ff0fd0"
+      "bytes": 30528,
+      "sha256": "e9e2956d4a189c2f12c5b6d747675510eca59327b58608937e5e8a3de5704826"
     },
     {
       "index": 11,
       "file": "part_11.bin",
-      "bytes": 30456,
-      "sha256": "a5db58c4203b18560e7d38e189a32393f23bef559e31f5737d258d564cf6c4c4"
+      "bytes": 30528,
+      "sha256": "da2e500c8d5f07d07782742ae031af4267fea250b979b3eba211deff83c4eda9"
     },
     {
       "index": 12,
       "file": "part_12.bin",
-      "bytes": 30456,
-      "sha256": "893233f5f04727d9bc2da7ffdc9438bf337c337e4c1580eb5a5b5b58bfba2757"
+      "bytes": 30528,
+      "sha256": "0716e11d9aa01678f47e5b65c3d6d78bca06350adc259196c296326a11b044c7"
     },
     {
       "index": 13,
       "file": "part_13.bin",
-      "bytes": 30456,
-      "sha256": "56a6433f834d9b4b35428ae78c7476ea416e4ba3abc9585274ffc2d20f6be7a9"
+      "bytes": 30528,
+      "sha256": "658addf88b6cce867154e98385d20fdb6958d83cc3342caed3b3b238405615dc"
     },
     {
       "index": 14,
       "file": "part_14.bin",
-      "bytes": 30456,
-      "sha256": "8a274c63328cf2f6ac74c5c43dc1497bf4facd29d18372d4931375aa641339fb"
+      "bytes": 30528,
+      "sha256": "4320c8b94a1f70dcb48e327c7bea89649d56775c12ce98a9e34f3dd0003b66f4"
     },
     {
       "index": 15,
       "file": "part_15.bin",
-      "bytes": 30456,
-      "sha256": "2da2de5349a1f2c8c7e179c374843892a7d72545a98b35ce300b58ec137d9d8e"
+      "bytes": 30528,
+      "sha256": "b177256b81b6abd7d06fad1a248b47ef84c0a7774426f13a10b40605c7d4df22"
     },
     {
       "index": 16,
       "file": "part_16.bin",
-      "bytes": 30424,
-      "sha256": "e4bc8f30fec9074927b80e65041f27049c24f20d7da1000fc20b35c2aadab045"
+      "bytes": 30480,
+      "sha256": "696c26723a0e838a74039d9111a2de2049ec79bfdb09d0bfb29106495d5a172e"
     }
   ]
 }

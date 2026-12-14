@@ -371,7 +371,7 @@ public class WebAppInterface {
             int code = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ? (int) pi.getLongVersionCode() : pi.versionCode;
             return "{\"versionCode\":" + code + ",\"versionName\":\"" + escapeJson(pi.versionName) + "\",\"platform\":\"ANDROID_NATIVE\"}";
         } catch (Exception e) {
-            return "{\"versionCode\":6,\"versionName\":\"4.1.6-LTS\",\"platform\":\"ANDROID_NATIVE\"}";
+            return "{\"versionCode\":7,\"versionName\":\"4.1.7-LTS\",\"platform\":\"ANDROID_NATIVE\"}";
         }
     }
 
@@ -516,6 +516,41 @@ public class WebAppInterface {
                 if (conn != null) {
                     try { conn.disconnect(); } catch (Exception ignored) {}
                 }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void setNativeTheme(final String themeName) {
+        CyberNetHelper.runMain(() -> {
+            try {
+                boolean isLight = "light".equals(themeName) || "apple-liquid-white".equals(themeName);
+                boolean isAppleWhite = "apple-liquid-white".equals(themeName);
+                if (webView != null) {
+                    webView.setBackgroundColor(isAppleWhite ? android.graphics.Color.TRANSPARENT : (isLight ? android.graphics.Color.parseColor("#F8FAFC") : android.graphics.Color.parseColor("#07090E")));
+                }
+                if (context instanceof android.app.Activity) {
+                    android.app.Activity act = (android.app.Activity) context;
+                    android.view.Window win = act.getWindow();
+                    if (win != null) {
+                        win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(isLight ? android.graphics.Color.parseColor("#F8FAFC") : android.graphics.Color.parseColor("#08090C")));
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            win.setStatusBarColor(isLight ? android.graphics.Color.parseColor("#F1F5F9") : android.graphics.Color.parseColor("#08090C"));
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            android.view.WindowInsetsController ctrl = win.getInsetsController();
+                            if (ctrl != null) {
+                                ctrl.setSystemBarsAppearance(isLight ? android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                            }
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            android.view.View decor = win.getDecorView();
+                            if (decor != null) {
+                                decor.setSystemUiVisibility(isLight ? android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
             }
         });
     }

@@ -51,8 +51,8 @@ async function kvSet(key, val) {
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,CF-Access-Client-Id,CF-Access-Client-Secret,X-CyberRelay-Token');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,CF-Access-Client-Id,CF-Access-Client-Secret,X-CyberRelay-Token,X-Forwarded-For,X-Requested-With,Accept');
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   const store = getStore();
@@ -64,24 +64,33 @@ module.exports = async (req, res) => {
   const now = Math.floor(Date.now() / 1000);
   const hb = store.heartbeat;
   const cfAuthPresent = Boolean(req.headers['cf-access-client-id'] || req.headers['authorization'] || req.headers['x-cyberrelay-token']);
+  const gateway = String(req.headers['x-forwarded-host'] || req.headers['cf-ray'] || req.headers['via'] || req.headers['host'] || 'any-gateway').slice(0, 64);
 
-  if (req.method === 'POST' || (req.query && req.query.token)) {
-    const body = (req.body && typeof req.body === 'object') ? req.body : {};
-    const token = String((req.query && req.query.token) || body.token || '').trim();
-    const strikes = parseInt(body.faultStrikes || (req.query && req.query.strikes) || '0', 10) || 0;
+  let body = {};
+  if (req.body && typeof req.body === 'object') {
+    body = req.body;
+  } else if (typeof req.body === 'string' && req.body.trim()) {
+    try { body = JSON.parse(req.body); } catch (e) { body = {}; }
+  }
+  const q = req.query || {};
+  const token = String(q.token || body.token || req.headers['x-cyberrelay-token'] || '').trim();
+
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || token || q.device) {
+    const strikes = parseInt(body.faultStrikes || q.strikes || '0', 10) || 0;
     const isFaultReport = body.connectivityIssue === true || strikes >= 2;
 
     if (token) hb.echoToken = token;
-    if (body.deviceId || (req.query && req.query.device)) hb.deviceId = String(body.deviceId || req.query.device);
-    if (body.rssi !== undefined || (req.query && req.query.rssi)) hb.rssi = parseInt(body.rssi || req.query.rssi || 0, 10) || hb.rssi;
-    if (body.uptimeSec !== undefined || (req.query && req.query.up)) hb.uptimeSec = parseInt(body.uptimeSec || req.query.up || 0, 10) || hb.uptimeSec;
-    hb.lastSource = String(body.source || (req.query && req.query.device ? 'ESP8266_PROBE' : 'APP_SYNC'));
+    if (body.deviceId || q.device) hb.deviceId = String(body.deviceId || q.device);
+    if (body.rssi !== undefined || q.rssi !== undefined) hb.rssi = parseInt(body.rssi ?? q.rssi ?? 0, 10) || hb.rssi;
+    if (body.uptimeSec !== undefined || q.up !== undefined) hb.uptimeSec = parseInt(body.uptimeSec ?? q.up ?? 0, 10) || hb.uptimeSec;
+    hb.gateway = gateway;
+    hb.lastSource = String(body.source || (q.device ? 'ESP8266_GATEWAY' : 'APP_GATEWAY'));
 
     if (isFaultReport) {
       hb.missedStrikes = Math.max(2, strikes);
       hb.connectivityIssue = true;
       hb.lastFaultEpoch = now;
-    } else if (token) {
+    } else if (token || q.device) {
       hb.lastHeartbeatEpoch = now;
       hb.missedStrikes = 0;
       hb.connectivityIssue = false;
@@ -90,7 +99,9 @@ module.exports = async (req, res) => {
     await kvSet('aethervolt_heartbeat', hb);
     return res.status(200).json({
       ok: true,
+      token: token || hb.echoToken,
       echoToken: token || hb.echoToken,
+      gateway,
       cfAuthPresent,
       serverEpoch: now,
       connectivityIssue: hb.connectivityIssue,

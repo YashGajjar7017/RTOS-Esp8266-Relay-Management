@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cyberrelay.app"
-    android:versionCode="6"
-    android:versionName="4.1.6-LTS">
+    android:versionCode="7"
+    android:versionName="4.1.7-LTS">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
 

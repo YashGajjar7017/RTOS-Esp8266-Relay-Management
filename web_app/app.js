@@ -791,11 +791,11 @@ const App = (() => {
   }
 
   function applyTheme(themeName) {
-    const allowed = ['default', 'light', 'liquid-glass', 'ola-neon', 'midnight-violet', 'hacker'];
+    const allowed = ['default', 'light', 'apple-liquid-white', 'liquid-glass', 'ola-neon', 'midnight-violet', 'hacker'];
     const target = allowed.includes(themeName) ? themeName : 'default';
     state.theme = target;
 
-    document.body.classList.remove('theme-default', 'theme-light', 'theme-liquid-glass', 'theme-ola-neon', 'theme-midnight-violet', 'theme-hacker');
+    document.body.classList.remove('theme-default', 'theme-light', 'theme-apple-liquid-white', 'theme-liquid-glass', 'theme-ola-neon', 'theme-midnight-violet', 'theme-hacker');
     if (target !== 'default') {
       document.body.classList.add(`theme-${target}`);
     }
@@ -805,7 +805,18 @@ const App = (() => {
     if (s1) s1.value = target;
     if (s2) s2.value = target;
 
-    const btnText = (target === 'light') ? '🌙 Dark' : '☀️ White';
+    const isLightFamily = (target === 'light' || target === 'apple-liquid-white');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isLightFamily ? '#f8fafc' : '#08090c');
+    }
+    try {
+      if (window.AndroidNative && typeof window.AndroidNative.setNativeTheme === 'function') {
+        window.AndroidNative.setNativeTheme(target);
+      }
+    } catch (e) {}
+
+    const btnText = isLightFamily ? '🌙 Dark' : '☀️ White';
     const b1 = document.getElementById('authThemeQuickBtn');
     const b2 = document.getElementById('sidebarThemeQuickBtn');
     if (b1) b1.textContent = btnText;
@@ -820,7 +831,8 @@ const App = (() => {
     const labelMap = {
       'default': 'Classic Glassy Prism (Obsidian)',
       'light': 'White Light Mode',
-      'liquid-glass': 'Full Transparent Glass',
+      'apple-liquid-white': 'Apple Liquid Glass (100% Transparent White)',
+      'liquid-glass': 'Full Transparent Glass (Dark)',
       'ola-neon': 'Ola EV Hyper-Mint',
       'midnight-violet': 'Midnight Prism',
       'hacker': 'Hacker Terminal (Matrix)'
@@ -829,7 +841,8 @@ const App = (() => {
   }
 
   function toggleDarkLightMode() {
-    setTheme(state.theme === 'light' ? 'default' : 'light');
+    const nextLight = (state.theme === 'light' || state.theme === 'apple-liquid-white') ? 'default' : 'apple-liquid-white';
+    setTheme(nextLight);
   }
 
   function loadCustomUsers() {
@@ -3678,16 +3691,9 @@ const App = (() => {
       }
     }
 
-    // Mirror fresh status to Vercel backend at most every 10s when online
+    // Mirror fresh status & token heartbeat to Vercel Server at most every 10s when online
     if (state.vercelUrl && navigator.onLine !== false && (Date.now() - (state._lastVercelTelemetryMs || 0)) > 10000) {
-      state._lastVercelTelemetryMs = Date.now();
-      try {
-        fetch(`${state.vercelUrl.replace(/\/+$/, '')}/api/telemetry`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data)
-        }).catch(() => {});
-      } catch (e) {}
+      syncDetailsToVercel();
     }
   }
 
@@ -4096,7 +4102,7 @@ const App = (() => {
     return Math.max(direct, sun + extra);
   }
 
-  async function handleTriggerClick() {
+  async function handleTriggerClick(sourceMode = '') {
     if (!state.currentUser) {
       toast('Please sign in first', 'error');
       return;
@@ -4120,20 +4126,21 @@ const App = (() => {
     const totalBankSec = getEffectivePowerBankSec();
     const sundayBankSec = Math.max(parseInt(state.system.sundayRemainingSec || state.system.pendingSundaySec || 0, 10) || 0, Math.max(0, totalBankSec - (state.extraBank?.remainingSec || 0)));
     if (r.mode === 'LOCKOUT') {
-      if (hasExtraBank && sundayBankSec <= 0) {
+      if (sourceMode !== 'power_bank' && hasExtraBank && sundayBankSec <= 0) {
         await startExtraTimeBank();
         return;
       }
-      if (totalBankSec > 0) {
-        toast(`Drawing remaining ${formatDuration(totalBankSec)} from Sunday Power Bank (7.0h setting unchanged)...`, 'info');
+      if (sundayBankSec > 60 || (sourceMode !== 'power_bank' && totalBankSec > 0)) {
+        const useSec = (sourceMode === 'power_bank') ? sundayBankSec : totalBankSec;
+        toast(`Drawing remaining ${formatDuration(useSec)} from Sunday Power Bank (7.0h setting unchanged)...`, 'info');
         await restartCycle();
         return;
       }
       vibrate(120);
       const remStr = formatDuration(r.lockoutRemainingSec || state.system.lockoutRemainingSec || 0);
       const hint = state.currentUser.role === 'admin'
-        ? `Cooldown active (${remStr} left) — 0m Power Bank left. Use 'Bypass Lockout' or grant Extra Time.`
-        : `Cooldown active (${remStr} left) — Ask Admin Yash_Gajjar for Extra Time.`;
+        ? `Cooldown active (${remStr} left) — 0m Power Bank left. Tap 'Granted Time' or 'Bypass Lockout'.`
+        : `Cooldown active (${remStr} left) — Use 'Granted Time' if Admin Yash_Gajjar granted Extra Time.`;
       toast(hint, 'info');
       return;
     }
@@ -4581,6 +4588,28 @@ const App = (() => {
         toast('ESP Sync Failed: ' + e.message, 'error');
       }
     }
+  }
+
+  async function startGrantedTimeOnly() {
+    if (!state.currentUser) {
+      toast('Please sign in first', 'error');
+      return;
+    }
+    if (state.currentUser.role === 'guest_analytics') {
+      toast('Guest Analytics accounts are read-only.', 'error');
+      return;
+    }
+    const extraSec = parseInt(state.extraBank?.remainingSec || 0, 10) || 0;
+    if (extraSec <= 0) {
+      toast('No Admin Granted Time available right now. Ask Admin Yash_Gajjar to grant Extra Time.', 'info');
+      return;
+    }
+    const r = getSelectedRelay();
+    if ((r.relayActive || r.mode === 'RELAY_ON') && state.system.isExtraTimeSession) {
+      await cancelCycle();
+      return;
+    }
+    await startExtraTimeBank();
   }
 
   // Normal User / Admin starts already-banked Extra Time without wiping unused hours on pause (Req 2, 3)
@@ -7893,36 +7922,61 @@ const App = (() => {
     }
 
     const effectiveBankSec = getEffectivePowerBankSec();
+    const extraOnlySec = parseInt(state.extraBank?.remainingSec || 0, 10) || 0;
+    const sundayOnlySec = Math.max(
+      parseInt(state.system.sundayRemainingSec || state.system.pendingSundaySec || 0, 10) || 0,
+      Math.max(0, effectiveBankSec - extraOnlySec)
+    );
+    const btnGranted = document.getElementById('btnGrantedTimeUse');
+    const txtGranted = document.getElementById('grantedTimeBtnText');
 
-    // Single Primary Start / Stop Button
+    // Left Split Button: Use Power Bank / Main Cycle Start-Stop
     if (btnTrigger) {
       btnTrigger.style.display = 'inline-flex';
       if (role === 'guest_analytics') {
         btnTrigger.disabled = true;
         btnTrigger.className = 'glass-button btn-accent btn-locked';
-        if (trgText) trgText.textContent = 'Controls Disabled (Guest Mode)';
+        if (trgText) trgText.textContent = 'Controls Disabled';
       } else if (isRelayOn) {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-danger';
-        if (trgText) trgText.textContent = '🛑 TURN OFF RELAY';
-      } else if (hasExtraBank && effectiveBankSec <= (state.extraBank?.remainingSec || 0)) {
+        if (trgText) trgText.textContent = '🛑 TURN OFF';
+      } else if (isLockout && sundayOnlySec > 60) {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-green-start';
-        if (trgText) trgText.textContent = '⚡ Start Extra Time';
-      } else if (isLockout && effectiveBankSec > 60) {
-        btnTrigger.disabled = false;
-        btnTrigger.className = 'glass-button btn-green-start';
-        if (trgText) trgText.textContent = `🔋 Use Power Bank (${formatDuration(effectiveBankSec)} left)`;
+        if (trgText) trgText.textContent = `🔋 Use Power Bank (${formatDuration(sundayOnlySec)})`;
       } else if (isLockout) {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-cooldown-info';
-        if (trgText) trgText.textContent = '🔵 Cooldown Timer Active';
+        if (trgText) trgText.textContent = '🔋 Power Bank (0m)';
       } else {
         btnTrigger.disabled = false;
         btnTrigger.className = 'glass-button btn-green-start';
         if (trgText) trgText.textContent = (role === 'admin')
-          ? `⚡ START RELAY (${(r.onHours || 7.0).toFixed(0)} HOURS)`
+          ? `⚡ START (${(r.onHours || 7.0).toFixed(0)}h)`
           : '⚡ Start Relay';
+      }
+    }
+
+    // Right Split Button: Use ONLY Admin-Granted Time
+    if (btnGranted) {
+      btnGranted.style.display = 'inline-flex';
+      if (role === 'guest_analytics') {
+        btnGranted.disabled = true;
+        btnGranted.className = 'glass-button btn-secondary btn-locked';
+        if (txtGranted) txtGranted.textContent = '🔒 Granted Time';
+      } else if (isRelayOn && state.system.isExtraTimeSession) {
+        btnGranted.disabled = false;
+        btnGranted.className = 'glass-button btn-danger';
+        if (txtGranted) txtGranted.textContent = '⏸️ Pause Granted';
+      } else if (extraOnlySec > 0) {
+        btnGranted.disabled = false;
+        btnGranted.className = 'glass-button btn-warning';
+        if (txtGranted) txtGranted.textContent = `⚡ Granted Time (${formatDuration(extraOnlySec)})`;
+      } else {
+        btnGranted.disabled = true;
+        btnGranted.className = 'glass-button btn-secondary';
+        if (txtGranted) txtGranted.textContent = '⏱️ Granted Time (0m)';
       }
     }
 
@@ -8219,7 +8273,7 @@ const App = (() => {
     try {
       if (window.AndroidNative && typeof window.AndroidNative.getAppVersionInfo === 'function') {
         const info = JSON.parse(window.AndroidNative.getAppVersionInfo() || '{}');
-        badge.textContent = `BUILD #${info.versionCode || 6} • v${info.versionName || '4.1.6-LTS'}`;
+        badge.textContent = `BUILD #${info.versionCode || 7} • v${info.versionName || '4.1.7-LTS'}`;
       }
     } catch (e) {}
   }
@@ -8392,6 +8446,7 @@ const App = (() => {
     grantUnifiedTime,
     grantUnifiedTimeCustom,
     startExtraTimeBank,
+    startGrantedTimeOnly,
     adjustExtraTimeBank,
     updateExtraTimeBankCustom,
     clearExtraTimeBankNow,

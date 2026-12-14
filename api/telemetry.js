@@ -9,11 +9,27 @@ module.exports = async (req, res) => {
     return res.status(200).json(data || { offline: true, message: 'No ESP telemetry cached on Vercel yet' });
   }
 
-  if (req.method === 'POST' || req.method === 'PUT') {
-    const payload = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+    let payload = {};
+    if (req.body && typeof req.body === 'object') {
+      payload = { ...req.body };
+    } else if (typeof req.body === 'string' && req.body.trim()) {
+      try { payload = JSON.parse(req.body); } catch (e) { payload = {}; }
+    }
+    const token = String((req.query && req.query.token) || payload.token || req.headers['x-cyberrelay-token'] || '').trim();
     payload.serverSyncedAt = Math.floor(Date.now() / 1000);
+    payload.gateway = String(req.headers['x-forwarded-host'] || req.headers['host'] || 'any-gateway').slice(0, 64);
+    if (token) payload.echoToken = token;
     const backend = await storeSet('telemetry', payload);
-    return res.status(200).json({ success: true, storageBackend: backend, serverSyncedAt: payload.serverSyncedAt });
+    return res.status(200).json({
+      ok: true,
+      success: true,
+      token: token || payload.echoToken || '',
+      echoToken: token || payload.echoToken || '',
+      gateway: payload.gateway,
+      storageBackend: backend,
+      serverSyncedAt: payload.serverSyncedAt
+    });
   }
 
   return res.status(405).json({ error: 'Method not allowed' });

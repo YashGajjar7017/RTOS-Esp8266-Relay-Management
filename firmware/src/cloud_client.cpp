@@ -284,17 +284,28 @@ void CloudClient::probeVercelToken() {
   HTTPClient http;
   http.setReuse(false);
   http.setTimeout(1500);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   String url = String(F("http://")) + F(VERCEL_SERVER_HOST) + F("/api/heartbeat?token=") + tok +
                F("&device=") + DEVICE_NAME + F("&rssi=") + String(WiFi.RSSI()) + F("&up=") + String(stateManager.getUptime());
   int code = -1;
+  bool tokenEchoed = false;
   if (http.begin(client, url)) {
-    code = http.GET();
+    http.addHeader(F("Content-Type"), F("application/json"));
+    http.addHeader(F("X-CyberRelay-Token"), tok);
+    String body = String(F("{\"token\":\"")) + tok + F("\",\"deviceId\":\"") + DEVICE_NAME +
+                  F("\",\"rssi\":") + WiFi.RSSI() + F(",\"uptimeSec\":") + stateManager.getUptime() +
+                  F(",\"source\":\"ESP8266_GATEWAY\"}");
+    code = http.POST(body);
+    if (code == 200) {
+      String resp = http.getString();
+      tokenEchoed = (resp.indexOf(tok) >= 0);
+    }
     http.end();
   }
-  // Vercel edge returns 200 or 308/301 HTTPS redirect when Internet & Vercel server are reachable (0 KB BearSSL overhead)
-  if (code == 200 || code == 301 || code == 308 || code == 307 || code == 204) {
+  // Accept 200/201/204 (direct/gateway JSON echo) or 301/302/307/308 (HTTPS redirect edge reachable, 0 KB BearSSL overhead)
+  if (code == 200 || code == 201 || code == 204 || code == 301 || code == 302 || code == 307 || code == 308) {
     if (_connectivityIssue || _vercelFailCount > 0) {
-      stateManager.addSystemLog("VERCEL_OK", "Vercel Connectivity Token Verified -> Internet Online");
+      stateManager.addSystemLog("VERCEL_OK", tokenEchoed ? "Vercel Gateway Token Echoed -> Online" : "Vercel Connectivity Verified -> Internet Online");
     }
     _vercelFailCount = 0;
     _connectivityIssue = false;

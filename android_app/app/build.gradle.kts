@@ -11,8 +11,8 @@ android {
         applicationId = "com.cyberrelay.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "4.1.6-LTS"
+        versionCode = 7
+        versionName = "4.1.7-LTS"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

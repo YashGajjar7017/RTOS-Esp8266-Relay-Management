@@ -107,8 +107,8 @@ async function storeSet(key, val) {
 
 function sendCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, CF-Access-Client-Id, CF-Access-Client-Secret, X-CyberRelay-Token, X-Forwarded-For, X-Requested-With, Accept');
   res.setHeader('Cache-Control', 'no-store');
 }
 
