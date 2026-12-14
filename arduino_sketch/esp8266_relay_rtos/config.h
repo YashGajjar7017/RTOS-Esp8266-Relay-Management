@@ -203,4 +203,4 @@
 #define MAX_USERS                 6
 #define INCODE_MASTER_OTP         "170826" // Built-in in-code Admin / Offline verification OTP
 #define INCODE_OPERATOR_OTP       "202607" // Built-in in-code Operator fallback OTP
-#define FIRMWARE_VERSION          "4.1.0-LTS"
+#define FIRMWARE_VERSION          "v4.1.8 B8 2026-12-14 17:25"

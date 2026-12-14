@@ -1008,11 +1008,15 @@ void StateManager::recalculateScheduleOnTimeSync(bool hadStoredSchedule, uint32_
     return;
   }
 
-  if (_relays[0].mode == MODE_LOCKOUT) {
+    if (_relays[0].mode == MODE_LOCKOUT) {
     if (_sundayScheduleEnabled) {
       uint32_t nextSun = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, true);
       if (hadStoredSchedule && storedTargetEnd > 1700000000UL && isValidSundayMidnightEpoch(storedTargetEnd, _tzOffsetSec)) {
-        nextSun = storedTargetEnd;
+        // Only honor a stored Sunday deadline if it lies ahead OR strictly after the current week's Sunday anchor;
+        // prevents a stale last-week Sunday epoch from unlocking Cooldown -> Green IDLE on Monday-Saturday!
+        if (storedTargetEnd > _currentEpoch || storedTargetEnd > _sundayWindowEpoch) {
+          nextSun = storedTargetEnd;
+        }
       }
       if (_currentEpoch >= nextSun) {
         addSystemLog("SCHED_RESET", "Sunday 00:00 reached -> Unlocking Cooldown & Replenishing 7.0h Power Bank");
@@ -1583,7 +1587,18 @@ void StateManager::tickOneSecond() {
           transitionRelayTo(i, MODE_IDLE);
         }
       } else if (_timeSynced) {
-        transitionRelayTo(i, MODE_IDLE);
+        if (i == 0 && _sundayScheduleEnabled) {
+          uint32_t nextSun = computeNextSundayEpoch(_currentEpoch, _tzOffsetSec, true);
+          if (_currentEpoch < nextSun) {
+            _targetEndEpoch = nextSun;
+            _relays[0].totalLockoutSec = 7UL * 86400UL;
+            _relays[0].lockoutRemainingSec = nextSun - _currentEpoch;
+          } else {
+            transitionRelayTo(i, MODE_IDLE);
+          }
+        } else {
+          transitionRelayTo(i, MODE_IDLE);
+        }
       }
     }
   }

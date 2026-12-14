@@ -1,10 +1,10 @@
 {
-  "channel": "LTS",
-  "version": "4.1.0-LTS",
-  "lockedUntilNewLtsRelease": true,
-  "immutable": true,
+  "channel": "BUILD_8",
+  "version": "4.1.8 (Build #8 \u2022 2026-12-14 17:25)",
+  "build": 8,
+  "timestamp": "2026-12-14 17:25 IST",
   "file": "CyberRelay-LTS-v4.1.0.bin",
-  "bytes": 488144,
-  "sha256": "5e59b83dfb643230ffc0027e7dec6215342194cac19e0d71c2e2175696b363e1",
-  "notes": "Locked Long-Term Stable firmware (v4.1.0-LTS) for Vercel hosting & emergency rollback recovery. Includes CoreRTOS_Server_AP, live Wi-Fi credential editor, router-safe RF TX power control, and Cloud MQTT failover."
+  "bytes": 488256,
+  "sha256": "f9bc388e09f1eba8a5a0271fa066d0e94adf3c2ea232f48620da1824bf84f2a8",
+  "notes": "Build #8 (2026-12-14 17:25 IST) recovery firmware: SoftAP STA scan pause fix, instant Cloud MQTT failover, Monday Blue Cooldown epoch guard, horizontal 3-box UI."
 }

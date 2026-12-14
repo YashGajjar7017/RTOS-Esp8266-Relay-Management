@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
   res.status(200).json({
     ok: true,
     service: 'CyberRelay RTOS Vercel Server',
-    version: '3.2.0',
+    version: '4.1.8 (Build #8 • 2026-12-14 17:25)',
     storageBackend: backend,
     timestamp: Math.floor(Date.now() / 1000)
   });

@@ -1781,7 +1781,7 @@ const App = (() => {
   // ---------------------------------------------------------------------------
   function setConnectionMode(mode) {
     const now = Date.now();
-    if (mode === state.connectionMode && (now - (state._lastModeClickMs || 0)) < 300) {
+    if (mode === state.connectionMode && isEspAckReady() && (now - (state._lastModeClickMs || 0)) < 300) {
       return;
     }
     state._lastModeClickMs = now;
@@ -1814,37 +1814,51 @@ const App = (() => {
 
     if (mode === 'cloud') {
       state.espConnected = false;
+      // Rotate broker when manually re-tapping Cloud after unacked attempt so user doesn't hit the same stalled broker twice
+      if (mqttState.connecting || mqttState._awaitingLiveAck || state.cloudConnectionLost) {
+        mqttState.brokerIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
+      }
       disconnectMqttCloud();
       mqttState.consecutivePrimaryFails = 0;
-      mqttState.brokerIdx = 0;
+      mqttState.lastConnectAttempt = 0;
       toast('Connecting Worldwide Cloud (Auto-Sync MQTT)...', 'info');
       const ft = document.getElementById('ftCloudStatus');
       if (ft) ft.textContent = 'Connecting Cloud ACK...';
       updateConnectionModeButtons();
-      connectMqttCloud();
+      setTimeout(() => {
+        if (state.connectionMode !== 'cloud') return;
+        connectMqttCloud();
+        Promise.resolve(fetchStatus()).catch(() => {}).finally(() => scheduleNextPoll());
+      }, 90);
       state._ackTestTimer = setTimeout(() => {
         if (!isEspAckReady()) {
           state.ackTesting = false;
           updateUI();
         }
-      }, 10000);
+      }, 9500);
     } else {
       state.cloudConnected = false;
       disconnectMqttCloud();
-      toast(`Testing Local AP ACK (${state.espHost})...`, 'info');
+      toast(`Connecting Local AP (${state.espHost})...`, 'info');
       const ft = document.getElementById('ftCloudStatus');
       if (ft) ft.textContent = 'Testing Local AP ACK...';
       updateConnectionModeButtons();
+      updateConnectionStatus();
+      // Yield 110ms for Android Wi-Fi process bind, then race fast /api/ping + full /api/status
+      setTimeout(() => {
+        if (state.connectionMode !== 'local') return;
+        Promise.race([tryFastPingRecovery(), fetchStatus()])
+          .catch(() => {})
+          .finally(() => {
+            state.ackTesting = false;
+            updateUI();
+            scheduleNextPoll();
+          });
+      }, 110);
+      return;
     }
 
     updateConnectionStatus();
-    Promise.resolve(fetchStatus()).catch(() => {}).finally(() => {
-      if (mode === 'local') {
-        state.ackTesting = false;
-        updateUI();
-      }
-      scheduleNextPoll();
-    });
   }
 
   function updateConnectionModeButtons() {
@@ -2744,7 +2758,10 @@ const App = (() => {
     if (state.connectionMode !== 'cloud') return;
     if (state.cloudProvider === 'firebase') return;
     const now = Date.now();
-    if (mqttState.connecting || (now - mqttState.lastConnectAttempt < 1200)) return;
+    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) < 3500) return;
+    if (mqttState.connecting && (now - mqttState.lastConnectAttempt) >= 3500) {
+      disconnectMqttCloud();
+    }
     if (mqttState.ws && (mqttState.ws.readyState === WebSocket.OPEN || mqttState.ws.readyState === WebSocket.CONNECTING)) return;
 
     mqttState.lastConnectAttempt = now;
@@ -2764,15 +2781,13 @@ const App = (() => {
       if (mqttState._connectWatchdog) clearTimeout(mqttState._connectWatchdog);
       mqttState._connectWatchdog = setTimeout(() => {
         if (ws === mqttState.ws && ws.readyState === WebSocket.CONNECTING && state.connectionMode === 'cloud') {
-          logConsole('ERR', `MQTT connect timeout (${url}) -> Retrying...`);
+          logConsole('ERR', `MQTT connect timeout (${url}) -> Switching broker...`);
           mqttState.consecutivePrimaryFails++;
-          if (mqttState.consecutivePrimaryFails >= 2) {
-            mqttState.brokerIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
-          }
+          mqttState.brokerIdx = (mqttState.brokerIdx + 1) % MQTT_WS_ENDPOINTS.length;
           disconnectMqttCloud();
-          scheduleMqttReconnect(800);
+          scheduleMqttReconnect(350);
         }
-      }, 5000);
+      }, 3500);
 
       ws.onopen = () => {
         if (mqttState._connectWatchdog) {
@@ -2882,7 +2897,7 @@ const App = (() => {
         hideConnNotice();
         const prefix = state.mqttTopicPrefix || 'cyberrelay/yash_gajjar_8266';
         safeMqttSend(ws, mqttBuildSubscribePkt(1, [`${prefix}/telemetry`, `${prefix}/alerts`, `${prefix}/lwt`]));
-        // Allow broker 250ms to register SUBSCRIBE before sending PING_ACK, with retry at 1800ms and 3800ms
+        // Send immediate PING_ACK (60ms) + rapid retries (1200ms, 2600ms) for 1-tap Cloud handshake
         setTimeout(() => {
           if (ws === mqttState.ws && ws.readyState === WebSocket.OPEN && state.connectionMode === 'cloud') {
             safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
@@ -2892,7 +2907,7 @@ const App = (() => {
               timestamp: Math.floor(Date.now() / 1000)
             }), false));
           }
-        }, 250);
+        }, 60);
         setTimeout(() => {
           if (ws === mqttState.ws && ws.readyState === WebSocket.OPEN && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
             safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
@@ -2902,7 +2917,7 @@ const App = (() => {
               timestamp: Math.floor(Date.now() / 1000)
             }), false));
           }
-        }, 1800);
+        }, 1200);
         setTimeout(() => {
           if (ws === mqttState.ws && ws.readyState === WebSocket.OPEN && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
             safeMqttSend(ws, mqttBuildPublishPkt(`${prefix}/cmd`, JSON.stringify({
@@ -2912,7 +2927,7 @@ const App = (() => {
               timestamp: Math.floor(Date.now() / 1000)
             }), false));
           }
-        }, 3800);
+        }, 2600);
         if (mqttState._liveAckWatchdog) clearTimeout(mqttState._liveAckWatchdog);
         mqttState._liveAckWatchdog = setTimeout(() => {
           if (ws === mqttState.ws && state.connectionMode === 'cloud' && mqttState._awaitingLiveAck) {
@@ -2922,7 +2937,7 @@ const App = (() => {
             disconnectMqttCloud();
             connectMqttCloud();
           }
-        }, 6500);
+        }, 4200);
         if (mqttState.pingTimer) clearInterval(mqttState.pingTimer);
         mqttState.pingTimer = setInterval(() => {
           if (!mqttState.ws || mqttState.ws.readyState !== WebSocket.OPEN) return;
@@ -3392,7 +3407,7 @@ const App = (() => {
     if (lockNote) {
       lockNote.textContent = state.system.lockdownEnabled
         ? '(Lockdown Cooldown ACTIVE)'
-        : '(LTS: Multi-day Lockdown cooldown commented out — relay returns to READY after ON timer ends.)';
+        : '(Multi-day Lockdown cooldown commented out — relay returns to READY after ON timer ends.)';
     }
     if (data.autoSched) {
       state.autoSched = {
@@ -6135,7 +6150,7 @@ const App = (() => {
       await new Promise(r => setTimeout(r, 200));
     }
 
-    // GitHub 16-URL incremental parts ONLY (Vercel server is strictly locked to immutable LTS for Rollback!)
+    // GitHub 16-URL incremental parts (Vercel recovery endpoint hosts emergency rollback binary)
     const candidates = [
       'https://raw.githubusercontent.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/main/ota_parts'
     ];
@@ -6215,9 +6230,9 @@ const App = (() => {
         }
       }
 
-      await dbPutOtaBlob('staged_github_fw', { name: `CoreRTOS-v${manifest.version || '4.1.0-LTS'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
+      await dbPutOtaBlob('staged_github_fw', { name: `CoreRTOS-v${manifest.version || '4.1.8-B8-20261214-1725'}.bin`, bytes: fullArr.buffer.slice(0), savedAt: Date.now() });
       setStatus(`Downloaded & SHA-256 verified all ${totalParts} GitHub parts (${Math.round(totalLen / 1024)} KB). Flashing to ESP8266 AP...`);
-      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.1.0-LTS'}.bin`, {
+      await flashOtaPayload(fullArr.buffer, `GitHub-v${manifest.version || '4.1.8-B8-20261214-1725'}.bin`, {
         transferMode: 'chunks',
         prebuiltParts: partBlobs
       });
@@ -6230,7 +6245,7 @@ const App = (() => {
     }
   }
 
-  // Button 4: Rollback firmware from ESP LittleFS snapshot (/api/ota/rollback), IndexedDB backup, OR Vercel Locked LTS
+  // Button 4: Rollback firmware from ESP LittleFS snapshot (/api/ota/rollback), IndexedDB backup, OR Vercel Recovery Binary
   async function rollbackOtaFirmware() {
     const statusEls = [document.getElementById('otaStatusText'), document.getElementById('adminOtaStatusText')].filter(Boolean);
     const setStatus = (txt) => statusEls.forEach(el => { el.textContent = txt; });
@@ -6245,7 +6260,7 @@ const App = (() => {
       await new Promise(r => setTimeout(r, 180));
     }
 
-    setOtaAckBanner('pending', '↩️ Checking ESP8266 LittleFS, App Backup & Vercel LTS for Rollback firmware...');
+    setOtaAckBanner('pending', '↩️ Checking ESP8266 LittleFS, App Backup & Vercel Server for Rollback firmware...');
     setOtaChunkProgress(2, 16, 'Checking ESP8266 /api/ota/rollback snapshot...');
 
     const probe = await probeOtaReceiver(baseHost);
@@ -6268,7 +6283,7 @@ const App = (() => {
         await waitForEspRebootAck(baseHost, 'ESP-LittleFS-Rollback.bin', true);
         return;
       } catch (rbErr) {
-        setStatus(`ESP LittleFS Rollback error: ${rbErr.message}. Trying App / Vercel LTS backup...`);
+        setStatus(`ESP LittleFS Rollback error: ${rbErr.message}. Trying App / Vercel backup...`);
       }
     }
 
@@ -6284,8 +6299,8 @@ const App = (() => {
       return;
     }
 
-    // Fallback 3: Locked Immutable LTS Binary hosted on Vercel Server
-    if (confirm('No local LittleFS/App snapshot found. Download & Rollback to Locked Immutable LTS Firmware from Vercel Server?')) {
+    // Fallback 3: Recovery Binary hosted on Vercel Server
+    if (confirm('No local LittleFS/App snapshot found. Download & Rollback to Recovery Firmware from Vercel Server?')) {
       try {
         if (typeof bindNativeLocalWifi === 'function') {
           bindNativeLocalWifi(false);
@@ -6302,7 +6317,7 @@ const App = (() => {
         let ltsName = 'CyberRelay-LTS-v4.1.0.bin';
         for (const vb of vBases) {
           try {
-            setOtaChunkProgress(4, 16, `Checking Locked LTS Channel on ${vb}...`);
+            setOtaChunkProgress(4, 16, `Checking Recovery Channel on ${vb}...`);
             const mRes = await fetch(`${vb}/lts/lts_manifest.json?t=${Date.now()}`, { cache: 'no-store' });
             const meta = mRes && mRes.ok ? await safeParseJsonWithRaw(mRes) : null;
             const fileSlug = (meta && meta.file) ? meta.file : 'CyberRelay-LTS-v4.1.0.bin';
@@ -6312,7 +6327,7 @@ const App = (() => {
               if (meta && meta.sha256) {
                 const hex = await sha256Hex(ab);
                 if (hex && hex.toLowerCase() !== meta.sha256.toLowerCase()) {
-                  throw new Error('Vercel LTS SHA-256 verification failed');
+                  throw new Error('Vercel Recovery SHA-256 verification failed');
                 }
               }
               ltsBytes = ab;
@@ -6322,19 +6337,19 @@ const App = (() => {
           } catch (ignored) {}
         }
         if (ltsBytes && ltsBytes.byteLength >= 4096) {
-          setStatus(`Downloaded Locked LTS (${ltsName}). Flashing Rollback to ESP8266...`);
+          setStatus(`Downloaded Recovery Binary (${ltsName}). Flashing Rollback to ESP8266...`);
           await flashOtaPayload(ltsBytes, ltsName, { transferMode: 'auto', isRollback: true });
           return;
         }
       } catch (ltsErr) {
-        setStatus(`Vercel LTS Rollback failed: ${ltsErr.message}`);
+        setStatus(`Vercel Recovery Rollback failed: ${ltsErr.message}`);
       }
     }
 
     showOtaResultNotification(
       'No Rollback Snapshot Available',
-      'Local Backup or Internet LTS Needed',
-      '❌ No ESP LittleFS or App rollback binary found locally, and Vercel LTS could not be reached. Select a known-good .bin or connect Internet for LTS recovery.',
+      'Local Backup or Internet Recovery Needed',
+      '❌ No ESP LittleFS or App rollback binary found locally, and Vercel recovery binary could not be reached. Select a known-good .bin or connect Internet for recovery.',
       false,
       true
     );
@@ -8273,7 +8288,9 @@ const App = (() => {
     try {
       if (window.AndroidNative && typeof window.AndroidNative.getAppVersionInfo === 'function') {
         const info = JSON.parse(window.AndroidNative.getAppVersionInfo() || '{}');
-        badge.textContent = `BUILD #${info.versionCode || 7} • v${info.versionName || '4.1.7-LTS'}`;
+        badge.textContent = `BUILD #${info.versionCode || 8} • ${info.versionName || 'v4.1.8 (2026-12-14 17:25)'}`;
+      } else {
+        badge.textContent = 'BUILD #8 • 2026-12-14 17:25';
       }
     } catch (e) {}
   }
@@ -8282,7 +8299,7 @@ const App = (() => {
     const urlInput = document.getElementById('appApkUpdateUrl');
     if (!urlInput) return;
     if (preset === 'github') {
-      urlInput.value = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk';
+      urlInput.value = 'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.8-b8-20261214-1725/CyberRelay-RTOS.apk';
     } else if (preset === 'vercel') {
       urlInput.value = 'https://rtos-esp-8266-relay-management.vercel.app/CyberRelay-RTOS.apk';
     }
@@ -8312,7 +8329,7 @@ const App = (() => {
   function updateAppFromServer() {
     const urlInput = document.getElementById('appApkUpdateUrl');
     const url = (urlInput && urlInput.value.trim()) ||
-      'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.0/CyberRelay-RTOS.apk';
+      'https://github.com/YashGajjar7017/RTOS-Esp8266-Relay-Management/releases/download/v4.1.8-b8-20261214-1725/CyberRelay-RTOS.apk';
     const btn = document.getElementById('btnDirectAppUpdate');
     if (window.AndroidNative && typeof window.AndroidNative.downloadAndInstallApk === 'function') {
       if (typeof window.AndroidNative.canRequestPackageInstalls === 'function' && !window.AndroidNative.canRequestPackageInstalls()) {

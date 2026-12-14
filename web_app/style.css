@@ -1,4 +1,4 @@
-/* CYBER-RELAY RTOS // Classic Glassy Prism Obsidian Design System (v4.0.0 LTS) */
+/* CYBER-RELAY RTOS // Classic Glassy Prism Obsidian Design System (v4.1.8 Build #8 • 2026-12-14 17:25) */
 :root {
   --bg-deep: #030711;
   --bg-surface: #070d1f;
@@ -806,50 +806,70 @@ body {
   }
 }
 
-/* MONTHLY ANALYTICS & TELEMETRY SECTIONS (Vertical Compact 3-Box Layout across whole app) */
+/* MONTHLY ANALYTICS & TELEMETRY SECTIONS (Horizontal 3-Box Layout across whole app) */
 .analytics-metrics-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
 .ola-energy-card .analytics-metrics-grid {
-  gap: 6px;
+  gap: 8px;
 }
 
-.ola-energy-card .metric-box {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  align-items: center;
-  column-gap: 12px;
-  row-gap: 1px;
-  padding: 9px 13px;
+.ola-energy-card .metric-box,
+.analytics-metrics-grid .metric-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 11px 9px;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.ola-energy-card .metric-box .eyebrow {
-  grid-column: 1;
-  grid-row: 1;
-  margin: 0;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
+.analytics-metrics-grid .metric-box .eyebrow {
+  font-size: 0.56rem;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  word-break: break-word;
 }
 
-.ola-energy-card .metric-box .metric-label {
-  grid-column: 1;
-  grid-row: 2;
-  font-size: 0.67rem;
+.analytics-metrics-grid .metric-box .metric-num {
+  font-size: 1.08rem;
+  line-height: 1.15;
 }
 
-.ola-energy-card .metric-box .metric-data {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  justify-content: flex-end;
-  white-space: nowrap;
+.analytics-metrics-grid .metric-box .metric-unit {
+  font-size: 0.62rem;
 }
 
-.ola-energy-card .metric-box .metric-num {
-  font-size: 1.2rem;
+.analytics-metrics-grid .metric-box .metric-label {
+  font-size: 0.60rem;
+  line-height: 1.25;
+}
+
+@media (min-width: 580px) {
+  .analytics-metrics-grid {
+    gap: 12px;
+  }
+  .ola-energy-card .metric-box,
+  .analytics-metrics-grid .metric-box {
+    padding: 14px 12px;
+    gap: 6px;
+  }
+  .analytics-metrics-grid .metric-box .eyebrow {
+    font-size: 0.66rem;
+  }
+  .analytics-metrics-grid .metric-box .metric-num {
+    font-size: 1.38rem;
+  }
+  .analytics-metrics-grid .metric-box .metric-unit {
+    font-size: 0.72rem;
+  }
+  .analytics-metrics-grid .metric-box .metric-label {
+    font-size: 0.70rem;
+  }
 }
 
 .metric-box {

@@ -371,7 +371,7 @@ public class WebAppInterface {
             int code = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ? (int) pi.getLongVersionCode() : pi.versionCode;
             return "{\"versionCode\":" + code + ",\"versionName\":\"" + escapeJson(pi.versionName) + "\",\"platform\":\"ANDROID_NATIVE\"}";
         } catch (Exception e) {
-            return "{\"versionCode\":7,\"versionName\":\"4.1.7-LTS\",\"platform\":\"ANDROID_NATIVE\"}";
+            return "{\"versionCode\":8,\"versionName\":\"4.1.8 (2026-12-14 17:25)\",\"platform\":\"ANDROID_NATIVE\"}";
         }
     }
 

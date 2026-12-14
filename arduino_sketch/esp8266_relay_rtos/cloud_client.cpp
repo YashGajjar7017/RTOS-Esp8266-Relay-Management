@@ -641,11 +641,13 @@ void CloudClient::update() {
     }
     bool apClientActive = (WiFi.softAPgetStationNum() > 0);
     bool inConnectWindow = ((long)(_staAttemptEndMs - now) > 0);
-    if (apClientActive && !inConnectWindow && !_staPaused) {
+    // Pause STA channel sweeps promptly after 18s offline if a phone is connected to Local AP
+    // so SoftAP sockets never drop; resume automatically when AP phone disconnects or on 1h check.
+    if (apClientActive && (!inConnectWindow || ((long)(now - (_staAttemptEndMs - 72000UL)) > 0)) && !_staPaused) {
       _staPaused = true;
       WiFi.setAutoReconnect(false);
       WiFi.disconnect(false);
-      Serial.println(F("[ROUTER_1H] Router offline during AP session -> Pausing STA scan (next check in 1h)"));
+      Serial.println(F("[ROUTER_1H] SoftAP client active & router offline -> Pausing STA scan (keeping AP socket locked; next check in 1h)"));
     } else if (!apClientActive && _staPaused) {
       // No SoftAP phone active -> resume router STA immediately
       WifiCredentials wc;

@@ -118,13 +118,51 @@ public final class CyberNetHelper {
     }
 
     public static Network findWifiNetwork(Context context) {
-        if (liveWifiNetwork != null) return liveWifiNetwork;
-        return scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_WIFI, false);
+        Network fresh = scanSoftApOrWifiNetwork(context);
+        if (fresh != null) {
+            liveWifiNetwork = fresh;
+            return fresh;
+        }
+        return liveWifiNetwork;
     }
 
     public static Network findInternetNetwork(Context context) {
+        Network fresh = scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_CELLULAR, true);
+        if (fresh != null) return fresh;
         if (liveInternetNetwork != null) return liveInternetNetwork;
-        return scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_CELLULAR, true);
+        return scanNetworkByTransport(context, NetworkCapabilities.TRANSPORT_WIFI, true);
+    }
+
+    private static Network scanSoftApOrWifiNetwork(Context context) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || context == null) return null;
+            ConnectivityManager cm = (ConnectivityManager) context.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            Network[] nets = cm.getAllNetworks();
+            if (nets == null) return null;
+            Network fallbackWifi = null;
+            for (Network n : nets) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
+                fallbackWifi = n;
+                android.net.LinkProperties lp = cm.getLinkProperties(n);
+                if (lp != null) {
+                    for (android.net.LinkAddress la : lp.getLinkAddresses()) {
+                        if (la.getAddress() != null && la.getAddress().getHostAddress() != null
+                                && la.getAddress().getHostAddress().startsWith("192.168.4.")) {
+                            return n; // Exact ESP8266 SoftAP subnet match wins immediately
+                        }
+                    }
+                }
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    return n; // Unvalidated local AP Wi-Fi preferred over other interfaces
+                }
+            }
+            return fallbackWifi;
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private static Network scanNetworkByTransport(Context context, int transport, boolean requireInternet) {
@@ -139,7 +177,10 @@ public final class CyberNetHelper {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(n);
                 if (caps == null) continue;
                 if (requireInternet) {
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return n;
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            && (transport == NetworkCapabilities.TRANSPORT_WIFI || caps.hasTransport(transport))) {
+                        return n;
+                    }
                 } else if (caps.hasTransport(transport)) {
                     return n;
                 }
@@ -159,13 +200,14 @@ public final class CyberNetHelper {
             if (bindLocal) {
                 Network wifi = findWifiNetwork(context);
                 if (wifi == null) {
-                    // Never pin to null/dead socket if Wi-Fi unavailable
                     return applyProcessBind(cm, null);
                 }
                 return applyProcessBind(cm, wifi);
             } else {
-                // Switching to Cloud: release AP process bind immediately so OS uses Mobile Data / Internet Wi-Fi
-                return applyProcessBind(cm, null);
+                // Switching to Cloud: prefer live Internet interface (Cellular or Internet Wi-Fi)
+                // so Cloud connects on first tap even while phone still holds offline SoftAP Wi-Fi!
+                Network net = findInternetNetwork(context);
+                return applyProcessBind(cm, net);
             }
         } catch (Exception ignored) {
             return false;
